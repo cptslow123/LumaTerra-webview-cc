@@ -307,7 +307,7 @@
       const sp = curThinkingBox.querySelector(".thinking-spinner");
       if (sp) sp.style.display = "none";
       const label = curThinkingBox.querySelector(".thinking-title");
-      if (label) label.textContent = "思考";
+      if (label) label.remove();
       const prev = curThinkingBox.querySelector(".thinking-preview");
       if (prev) prev.style.display = "";
       const chev = curThinkingBox.querySelector(".thinking-chevron");
@@ -324,7 +324,7 @@
     if (!curThinkingBox) {
       curThinkingBox = document.createElement("div");
       curThinkingBox.className = "thinking-box open live";
-      curThinkingBox.innerHTML = '<button class="thinking-header" type="button"><span class="thinking-spinner"></span><span class="thinking-title">正在思考…</span><span class="thinking-preview"></span><span class="thinking-chevron">›</span></button><div class="thinking-scroll"></div>';
+      curThinkingBox.innerHTML = '<button class="thinking-header" type="button"><span class="thinking-spinner"></span><span class="thinking-preview"></span><span class="thinking-chevron">›</span></button><div class="thinking-scroll"></div>';
       const st = ensureLiveStatus(a);
       a.body.insertBefore(curThinkingBox, st.nextSibling);
       if (!skipRender) {
@@ -405,7 +405,7 @@
     document.querySelectorAll("#messagesContainer .thinking-box.live").forEach(box => {
       box.classList.remove("open", "live"); box.classList.add("done");
       const hdr = box.querySelector(".thinking-header"); if (hdr) hdr.style.display = "flex";
-      const lbl = box.querySelector(".thinking-title"); if (lbl) lbl.textContent = "思考";
+      const lbl = box.querySelector(".thinking-title"); if (lbl) lbl.remove();
       const sp = box.querySelector(".thinking-spinner"); if (sp) sp.style.display = "none";
     });
     if (curProseEl && curProseText.trim()) {
@@ -524,6 +524,8 @@
     const a = ensureAssistantBlock();
     const card = document.createElement("div");
     card.className = "approval-card";
+    card.dataset.tool = ap.tool || "";
+    card.dataset.summary = (ap.preview && ap.preview.command) ? ap.preview.command : (ap.summary || "");
     let detailText = ap.detail || ap.summary || "";
     if (ap.preview && ap.preview.command) detailText = `工作目录：${ap.preview.cwd || state.workspaceRoot}\n命令：\n${ap.preview.command}`;
     card.innerHTML = `<div class="approval-head"><span>⚠</span><span>需要授权以继续</span><span class="approval-status-tag"></span></div><div class="approval-reason"></div><div class="approval-detail"></div><div class="approval-options"><button class="approval-opt" data-decision="allow_once"><span class="num">1</span><span>允许一次</span></button><button class="approval-opt" data-decision="allow_session"><span class="num">2</span><span>本次会话不再询问此类操作</span></button><button class="approval-opt" data-decision="deny"><span class="num">3</span><span>拒绝</span></button></div>`;
@@ -540,10 +542,17 @@
   function onApprovalResolved(ev) {
     const card = approvalCards.get(ev.approval_id);
     if (card) {
-      card.classList.add("resolved");
-      const tag = card.querySelector(".approval-status-tag");
-      tag.textContent = ev.decision === "deny" ? "已拒绝" : "已允许";
-      tag.style.color = ev.decision === "deny" ? "var(--danger)" : "var(--success)";
+      const isDeny = ev.decision === "deny";
+      approvalCards.delete(ev.approval_id);
+      // tool_start already rendered the regular tool card right above; remove the approval card
+      // so the command collapses seamlessly into the normal compact Bash/Edit card.
+      const sibTools = card.parentElement ? Array.from(card.parentElement.children).filter(el => el !== card && el.classList.contains("tool-card")) : [];
+      if (sibTools.length > 0) {
+        card.remove();
+      } else {
+        card.classList.add("resolved");
+        card.innerHTML = `<button class="tool-row" type="button"><span><span class="tool-status-icon ${isDeny ? "denied" : "ok"}">${isDeny ? "—" : "✓"}</span></span><span class="tool-name">${esc(TOOL_LABELS[card.dataset.tool] || card.dataset.tool || "操作")}</span><span class="tool-summary">${esc(card.dataset.summary || "")}</span><span class="approval-inline-tag ${isDeny ? "deny" : "ok"}">${isDeny ? "已拒绝" : "已允许"}</span></button>`;
+      }
     }
     if (state.pendingApprovalId === ev.approval_id) state.pendingApprovalId = null;
   }
@@ -1075,7 +1084,7 @@
           appendThinkingChunk(it.thinking, true);
           curThinkingTextEl.textContent = it.thinking;
           curThinkingBox.classList.add("done"); curThinkingBox.classList.remove("open");
-          curThinkingBox.querySelector(".thinking-title").textContent = "思考";
+          const _tl = curThinkingBox.querySelector(".thinking-title"); if (_tl) _tl.remove();
           updateThinkingPreview(curThinkingBox, it.thinking);
           curThinkingBox = null; curThinkingTextEl = null; curThinkingContent = "";
         }

@@ -417,3 +417,17 @@ a { color: var(--accent); }
 .mc-chips { max-height: 180px; overflow-y: auto; display: flex; flex-wrap: wrap; }
 .mc-chips .cfg-fetched-item { user-select: none; }
 .mc-chips .cfg-fetched-item.selected { background: var(--accent-soft); font-weight: 600; }
+
+/* Resolved approval collapses to compact tool-row style */
+.approval-card.resolved { border: 1px solid var(--border); background: var(--bg-card); box-shadow: none; border-radius: 10px; padding: 0; overflow: hidden; }
+.approval-card.resolved .tool-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; text-align: left; cursor: pointer; }
+.approval-card.resolved .tool-row:hover { background: var(--bg-soft); }
+.approval-card .tool-detail { display: none; border-top: 1px solid var(--border); background: var(--bg-soft); padding: 9px 11px; max-height: 340px; overflow: auto; }
+.approval-card.open .tool-detail { display: block; }
+.approval-inline-tag { font-size: 11px; flex: none; }
+.approval-inline-tag.ok { color: var(--success); }
+.approval-inline-tag.deny { color: var(--danger); }
+.approval-card.resolved .tool-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary); }
+.approval-card.deny .tool-name { color: var(--text-muted); }
+
+.thinking-box.done .thinking-header, .thinking-box:not(.live):not(.open) .thinking-header { background: var(--bg-soft); border-radius: 10px; }
