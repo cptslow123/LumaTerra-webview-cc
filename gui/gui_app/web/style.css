@@ -452,7 +452,7 @@ a { color: var(--accent); }
 .user-bubble-wrap { max-width: 78%; }
 
 /* Make effective content width fill the widened container */
-.messages-container { max-width: 1078px !important; width: 100% !important; padding-left: 20px !important; padding-right: 20px !important; box-sizing: border-box; }
+.messages-container { max-width: 928px !important; width: 100% !important; padding-left: 20px !important; padding-right: 20px !important; box-sizing: border-box; }
 .msg-block, .assistant-body, .prose { width: 100% !important; max-width: 100% !important; }
-.bottom-dock .composer-zone { max-width: 1000px !important; width: 100% !important; box-sizing: border-box; }
+.bottom-dock .composer-zone { max-width: 850px !important; width: 100% !important; box-sizing: border-box; }
 .bottom-dock { padding-left: 20px !important; padding-right: 20px !important; }
