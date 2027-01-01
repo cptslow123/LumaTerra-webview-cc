@@ -192,7 +192,17 @@ class LocalServer:
                         self._json(200, runtime.compact_history())
                     elif path == "/api/models":
                         try:
-                            models = runtime.llm.fetch_models()
+                            b_url = str(body.get("base_url") or "").strip() or None
+                            b_key = body.get("api_key")
+                            b_prov = str(body.get("provider") or "").strip() or None
+                            preset_name = str(body.get("preset_name") or "").strip()
+                            if preset_name:
+                                found = next((x for x in runtime.list_presets() if x.get("name") == preset_name), None)
+                                if found:
+                                    b_url = found.get("base_url") or b_url
+                                    b_key = found.get("api_key") or None
+                                    b_prov = found.get("provider") or b_prov
+                            models = runtime.llm.fetch_models(base_url=b_url, api_key=b_key, provider=b_prov)
                             self._json(200, {"ok": True, "models": models})
                         except Exception as exc:
                             self._json(200, {"ok": False, "error": str(exc)[:300]})
@@ -211,8 +221,17 @@ class LocalServer:
                             presets = runtime.delete_preset(str(body.get("name") or ""))
                             self._json(200, {"ok": True, "presets": presets})
                         elif action == "apply":
-                            state = runtime.apply_preset(str(body.get("name") or ""))
+                            state = runtime.apply_preset(str(body.get("name") or ""), str(body.get("model") or "").strip() or None)
                             self._json(200, {"ok": True, "state": state, "presets": runtime.list_public_presets()})
+                        elif action == "add_model":
+                            presets = runtime.add_preset_model(str(body.get("name") or ""), str(body.get("model") or ""), body.get("context_window"), body.get("compact_threshold"))
+                            self._json(200, {"ok": True, "presets": presets})
+                        elif action == "remove_model":
+                            presets = runtime.remove_preset_model(str(body.get("name") or ""), str(body.get("model") or ""))
+                            self._json(200, {"ok": True, "presets": presets})
+                        elif action == "rename":
+                            presets = runtime.rename_preset(str(body.get("name") or ""), str(body.get("new_name") or ""), str(body.get("base_url") or ""), str(body.get("provider") or ""))
+                            self._json(200, {"ok": True, "presets": presets})
                         else:
                             presets = runtime.save_preset(body)
                             self._json(200, {"ok": True, "presets": presets})

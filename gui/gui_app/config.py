@@ -112,6 +112,8 @@ class AppConfig:
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     enable_tools: bool = True
     effort: str = "default"
+    context_window: int = 128000
+    compact_threshold: float = 0.8
     workspace_root: Path = DEFAULT_WORKSPACE
     permission_mode: str = "workspace"  # workspace | unrestricted
     max_steps: int = 50
@@ -149,6 +151,8 @@ class AppConfig:
             "MAX_STEPS": str(self.max_steps),
             "COMMAND_TIMEOUT": str(self.command_timeout),
             "LLM_EFFORT": self.effort,
+            "LLM_CONTEXT_WINDOW": str(self.context_window),
+            "LLM_COMPACT_THRESHOLD": str(self.compact_threshold),
             "LLM_ENABLE_TOOLS": "1" if self.enable_tools else "0",
             "GUI_THEME": self.theme,
             "USER_NAME": self.user_name,
@@ -231,6 +235,8 @@ def load_config(env_path: Path | None = None, environ: dict[str, str] | None = N
         system_prompt=get("LLM_SYSTEM_PROMPT") or DEFAULT_SYSTEM_PROMPT,
         enable_tools=(get("LLM_ENABLE_TOOLS") or "1").lower() not in ("0", "false", "no", "off"),
         effort=effort,
+        context_window=max(4096, min(_int("LLM_CONTEXT_WINDOW", 128000), 2000000)),
+        compact_threshold=max(0.3, min(float(get("LLM_COMPACT_THRESHOLD") or 0.8), 0.95)),
         workspace_root=ws_path.resolve(),
         permission_mode=perm_mode,
         max_steps=max(5, min(_int("MAX_STEPS", 50), 100)),

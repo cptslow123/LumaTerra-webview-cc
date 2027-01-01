@@ -674,15 +674,17 @@ class LLMClient:
         return "".join(state_o.text_parts), state_o.tool_calls()
 
 
-    def fetch_models(self) -> list[str]:
-        """Fetch available model IDs from OpenAI-compatible /models endpoint."""
-        base = self.config.base_url.rstrip("/")
-        if self.config.provider == "anthropic":
+    def fetch_models(self, base_url: str | None = None, api_key: str | None = None, provider: str | None = None) -> list[str]:
+        """Fetch available model IDs from /models endpoint, optionally for a different provider config."""
+        base = (base_url or self.config.base_url).rstrip("/")
+        prov = (provider or self.config.provider).lower()
+        key = api_key if api_key is not None else self.config.api_key
+        if prov == "anthropic":
             url = (base[:-3] if base.endswith("/v1") else base) + "/v1/models"
-            headers = {"x-api-key": self.config.api_key, "anthropic-version": "2023-06-01"}
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
         else:
             url = (base if base.endswith("/v1") else base + "/v1") + "/models"
-            headers = {"Authorization": f"Bearer {self.config.api_key}"}
+            headers = {"Authorization": f"Bearer {key}"}
         resp = self._client.get(url, headers=headers, timeout=15.0)
         if resp.status_code >= 400:
             raise LLMError(f"拉取模型列表失败（HTTP {resp.status_code}）：{resp.text[:200]}")
@@ -720,6 +722,7 @@ class LLMClient:
         cancel_event: threading.Event | None = None,
         max_steps: int = MAX_TOOL_STEPS,
         context_injector: Callable[[], str] | None = None,
+        before_request: Callable[[list[dict[str, Any]]], None] | None = None,
     ) -> list[dict[str, Any]]:
         """Run an agentic loop up to max_steps tool calls. Returns new messages produced."""
         working = sanitize_history(messages)
@@ -734,6 +737,12 @@ class LLMClient:
         while True:
             if cancelled():
                 break
+            if before_request is not None:
+                try:
+                    before_request(working)
+                except Exception as exc:  # noqa: BLE001
+                    if on_notice:
+                        on_notice(f"自动压缩上下文未完成（继续执行）：{exc}")
             if steps_used >= max_steps:
                 if on_notice:
                     on_notice(f"已达到最大工具步数 {max_steps}，正在让模型基于已有结果总结…")

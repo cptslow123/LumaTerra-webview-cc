@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import AppConfig
-from .llm import LLMClient, LLMError, image_block, make_user_message, message_plain_text
+from .llm import LLMClient, LLMError, image_block, make_user_message, message_plain_text, sanitize_history
 from .permissions import ApprovalManager
 from .tools import ToolExecutor, ToolResult
 
@@ -316,6 +316,8 @@ class AgentRuntime:
                 "provider": self.config.provider,
                 "base_url": self.config.base_url,
                 "model": self.config.model,
+                "context_window": self.config.context_window,
+                "compact_threshold": self.config.compact_threshold,
                 "masked_key": self.config.masked_key,
                 "has_key": bool(self.config.api_key),
                 "effort": self.config.effort,
@@ -359,12 +361,31 @@ class AgentRuntime:
             if "api_key" in updates and str(updates["api_key"]).strip():
                 self.config.api_key = str(updates["api_key"]).strip()
             if "model" in updates and str(updates["model"]).strip():
-                self.config.model = str(updates["model"]).strip()
+                new_model = str(updates["model"]).strip()
+                if new_model != self.config.model and "context_window" not in updates:
+                    cur_base = str(updates.get("base_url") or self.config.base_url).rstrip("/")
+                    for p in self.list_presets():
+                        if str(p.get("base_url") or "").rstrip("/") != cur_base:
+                            continue
+                        mc = (p.get("model_configs") or {}).get(new_model)
+                        if mc:
+                            if mc.get("context_window") and "context_window" not in updates:
+                                updates["context_window"] = mc["context_window"]
+                            if mc.get("compact_threshold") and "compact_threshold" not in updates:
+                                updates["compact_threshold"] = mc["compact_threshold"]
+                        elif p.get("context_window"):
+                            updates["context_window"] = p["context_window"]
+                        break
+                self.config.model = new_model
             if "effort" in updates:
                 e = str(updates["effort"]).lower()
                 if e not in ("default", "off", "low", "medium", "high"):
                     raise ValueError("无效思考强度")
                 self.config.effort = e
+            if "context_window" in updates and updates["context_window"] is not None:
+                self.config.context_window = max(4096, min(int(updates["context_window"]), 2000000))
+            if "compact_threshold" in updates and updates["compact_threshold"] is not None:
+                self.config.compact_threshold = max(0.3, min(float(updates["compact_threshold"]), 0.95))
             if "user_name" in updates:
                 self.config.user_name = str(updates["user_name"]).strip()
             if "goal_mode" in updates:
@@ -812,6 +833,7 @@ class AgentRuntime:
                 cancel_event=self.cancel_event,
                 max_steps=self.config.max_steps,
                 context_injector=self._context_injector,
+                before_request=self._maybe_auto_compact,
             )
             flush_segment()
 
@@ -845,6 +867,7 @@ class AgentRuntime:
                     cancel_event=self.cancel_event,
                     max_steps=self.config.max_steps,
                     context_injector=self._context_injector,
+                    before_request=self._maybe_auto_compact,
                 )
                 flush_segment()
 
@@ -891,6 +914,40 @@ class AgentRuntime:
         self.tools.kill_all_processes()
         self.emit("notice", {"text": "正在停止当前任务…（可稍后点击继续任务）"})
         return {"ok": True}
+
+    def _compact_messages_sync(self) -> tuple[str, int]:
+        keep_tail = self.messages[-4:]
+        head = self.messages[:-4]
+        summary = self.llm.complete_once(head + [make_user_message(
+            "请将以上早期对话压缩为精炼摘要，保留：用户需求与目标、已修改的文件及关键改动、重要命令执行结果、未完成事项与下一步建议。直接输出摘要正文。"
+        )], timeout_override=90)
+        compact_msg = make_user_message(f"[早期对话摘要]\n{summary}\n\n请结合摘要与后续对话继续工作。")
+        self.messages = [compact_msg] + keep_tail
+        self.store.rewrite_messages(self.session.session_id, self.messages, self.config.model, self.config.provider)
+        self._save_ui({"type": "compact", "summary": summary, "removed_count": len(head)})
+        return summary, len(head)
+
+    def _maybe_auto_compact(self, working: list[dict[str, Any]]) -> None:
+        if len(self.messages) < 8:
+            return
+        limit = max(4096, self.config.context_window)
+        threshold_tokens = int(limit * self.config.compact_threshold)
+        est_tokens = sum(len(message_plain_text(m)) for m in self.messages) * 65 // 100
+        if est_tokens < threshold_tokens:
+            return
+        last_mark = getattr(self, "_last_auto_compact_est", 0)
+        if last_mark and est_tokens <= last_mark * 1.05:
+            return
+        summary, removed = self._compact_messages_sync()
+        self._last_auto_compact_est = est_tokens
+        working[:] = sanitize_history(self.messages)
+        self.emit("compacted", {
+            "summary": summary,
+            "removed_count": removed,
+            "kept_count": 4,
+            "auto": True,
+            "stats": self.context_stats(),
+        })
 
     def compact_history(self) -> dict[str, Any]:
         with self.lock:
@@ -963,7 +1020,13 @@ class AgentRuntime:
             total_chars += len(message_plain_text(m))
             for tc in m.get('tool_calls') or []:
                 total_chars += len(json.dumps(tc.get('arguments') or {}, ensure_ascii=False))
-        return {'messages': len(self.messages), 'chars': total_chars, 'est_tokens': int(total_chars * 0.65)}
+        return {
+            'messages': len(self.messages),
+            'chars': total_chars,
+            'est_tokens': int(total_chars * 0.65),
+            'context_window': self.config.context_window,
+            'compact_threshold': self.config.compact_threshold,
+        }
 
     def close(self) -> None:
         self.cancel_event.set()
@@ -987,25 +1050,102 @@ class AgentRuntime:
         except (OSError, ValueError):
             return []
 
-    def save_preset(self, profile: dict[str, Any]) -> dict[str, Any]:
+    def save_preset(self, profile: dict[str, Any]) -> list[dict[str, Any]]:
         name = str(profile.get("name") or "").strip()
         if not name:
-            raise ValueError("预设名称不能为空")
-        presets = [x for x in self.list_presets() if x.get("name") != name]
-        presets.insert(0, {
+            raise ValueError("供应商名称不能为空")
+        existing = next((x for x in self.list_presets() if x.get("name") == name), None)
+        raw_models = profile.get("models")
+        incoming_models = [str(m).strip() for m in raw_models if str(m).strip()] if isinstance(raw_models, list) else []
+        single_model = str(profile.get("model") or "").strip()
+        if single_model and single_model not in incoming_models:
+            incoming_models.append(single_model)
+        models = list(incoming_models)
+        if existing:
+            for m in existing.get("models") or ([existing["model"]] if existing.get("model") else []):
+                if m and m not in models:
+                    models.append(m)
+        model_configs = dict(existing.get("model_configs") or {}) if existing else {}
+        if isinstance(profile.get("model_configs"), dict):
+            model_configs.update(profile["model_configs"])
+        active_model = single_model or (models[0] if models else self.config.model)
+        entry = {
             "name": name,
-            "provider": str(profile.get("provider") or self.config.provider),
-            "base_url": str(profile.get("base_url") or self.config.base_url),
-            "model": str(profile.get("model") or self.config.model),
-            "api_key": str(profile.get("api_key") or self.config.api_key),
-            "effort": str(profile.get("effort") or self.config.effort),
-        })
-        self._presets_path.write_text(json.dumps(presets[:30], ensure_ascii=False, indent=2), encoding="utf-8")
+            "provider": str(profile.get("provider") or (existing or {}).get("provider") or self.config.provider),
+            "base_url": str(profile.get("base_url") or (existing or {}).get("base_url") or self.config.base_url).rstrip("/"),
+            "model": active_model,
+            "models": models,
+            "model_configs": model_configs,
+            "api_key": str(profile.get("api_key") or (existing or {}).get("api_key") or self.config.api_key),
+            "effort": str(profile.get("effort") or (existing or {}).get("effort") or self.config.effort),
+            "context_window": int(profile.get("context_window") or (existing or {}).get("context_window") or self.config.context_window),
+            "compact_threshold": float(profile.get("compact_threshold") or (existing or {}).get("compact_threshold") or self.config.compact_threshold),
+        }
+        presets = [x for x in self.list_presets() if x.get("name") != name]
+        presets.insert(0, entry)
+        self._presets_path.write_text(json.dumps(presets[:50], ensure_ascii=False, indent=2), encoding="utf-8")
+        return self.list_public_presets()
+
+    def add_preset_model(self, name: str, model: str, context_window: int | None = None, compact_threshold: float | None = None) -> list[dict[str, Any]]:
+        model = (model or "").strip()
+        if not model:
+            raise ValueError("模型名不能为空")
+        presets = self.list_presets()
+        target = next((x for x in presets if x.get("name") == name), None)
+        if target is None:
+            raise ValueError(f"找不到供应商：{name}")
+        models = list(target.get("models") or ([target["model"]] if target.get("model") else []))
+        if model not in models:
+            models.append(model)
+        target["models"] = models
+        mc = dict(target.get("model_configs") or {})
+        mc_entry = dict(mc.get(model) or {})
+        if context_window:
+            mc_entry["context_window"] = max(4096, min(int(context_window), 2000000))
+        if compact_threshold:
+            mc_entry["compact_threshold"] = max(0.3, min(float(compact_threshold), 0.95))
+        if mc_entry:
+            mc[model] = mc_entry
+        target["model_configs"] = mc
+        self._presets_path.write_text(json.dumps(presets[:50], ensure_ascii=False, indent=2), encoding="utf-8")
+        return self.list_public_presets()
+
+    def remove_preset_model(self, name: str, model: str) -> list[dict[str, Any]]:
+        presets = self.list_presets()
+        target = next((x for x in presets if x.get("name") == name), None)
+        if target is None:
+            raise ValueError(f"找不到供应商：{name}")
+        models = [m for m in (target.get("models") or []) if m != model]
+        if not models:
+            raise ValueError("每个供应商至少保留一个模型")
+        target["models"] = models
+        if target.get("model") == model:
+            target["model"] = models[0]
+        (target.get("model_configs") or {}).pop(model, None)
+        self._presets_path.write_text(json.dumps(presets[:50], ensure_ascii=False, indent=2), encoding="utf-8")
         return self.list_public_presets()
 
     def delete_preset(self, name: str) -> list[dict[str, Any]]:
         presets = [x for x in self.list_presets() if x.get("name") != name]
         self._presets_path.write_text(json.dumps(presets, ensure_ascii=False, indent=2), encoding="utf-8")
+        return self.list_public_presets()
+
+    def rename_preset(self, old_name: str, new_name: str, base_url: str = "", provider: str = "") -> list[dict[str, Any]]:
+        new_name = (new_name or "").strip()
+        if not new_name:
+            raise ValueError("名称不能为空")
+        presets = self.list_presets()
+        target = next((x for x in presets if x.get("name") == old_name), None)
+        if target is None:
+            raise ValueError(f"找不到供应商：{old_name}")
+        if new_name != old_name and any(x.get("name") == new_name for x in presets):
+            raise ValueError(f"供应商名称「{new_name}」已存在")
+        target["name"] = new_name
+        if base_url and base_url.strip():
+            target["base_url"] = base_url.strip().rstrip("/")
+        if provider in ("openai", "anthropic"):
+            target["provider"] = provider
+        self._presets_path.write_text(json.dumps(presets[:50], ensure_ascii=False, indent=2), encoding="utf-8")
         return self.list_public_presets()
 
     def list_public_presets(self) -> list[dict[str, Any]]:
@@ -1016,19 +1156,28 @@ class AgentRuntime:
                 "provider": x.get("provider"),
                 "base_url": x.get("base_url"),
                 "model": x.get("model"),
+                "models": x.get("models") or ([x["model"]] if x.get("model") else []),
+                "model_configs": x.get("model_configs") or {},
                 "effort": x.get("effort", "default"),
+                "context_window": x.get("context_window") or 128000,
+                "compact_threshold": x.get("compact_threshold") or 0.8,
                 "key_tail": ("****" + str(x.get("api_key", ""))[-4:]) if x.get("api_key") else "未设置",
             })
         return out
 
-    def apply_preset(self, name: str) -> dict[str, Any]:
+    def apply_preset(self, name: str, model: str | None = None) -> dict[str, Any]:
         for x in self.list_presets():
             if x.get("name") == name:
-                return self.update_config({
+                chosen_model = str(model or x.get("model") or "").strip()
+                updates = {
                     "provider": x.get("provider"),
                     "base_url": x.get("base_url"),
-                    "model": x.get("model"),
+                    "model": chosen_model,
                     "api_key": x.get("api_key"),
                     "effort": x.get("effort", "default"),
-                })
+                }
+                mc = (x.get("model_configs") or {}).get(chosen_model) or {}
+                updates["context_window"] = mc.get("context_window") or x.get("context_window") or 128000
+                updates["compact_threshold"] = mc.get("compact_threshold") or x.get("compact_threshold") or 0.8
+                return self.update_config(updates)
         raise ValueError(f"找不到供应商预设：{name}")

@@ -181,6 +181,25 @@ class AgentAndServerTests(unittest.TestCase):
         self.rt.delete_preset("Yuzu")
         self.assertEqual(self.rt.list_public_presets(), [])
 
+    def test_multi_model_presets_per_model_context_and_rename(self):
+        self.rt.save_preset({"name": "P1", "provider": "openai", "base_url": "https://p1.example/v1", "api_key": "sk-abc-9999", "model": "m1", "context_window": 64000, "compact_threshold": 0.6})
+        self.rt.add_preset_model("P1", "m2", context_window=256000, compact_threshold=0.75)
+        pub = [x for x in self.rt.list_public_presets() if x["name"] == "P1"][0]
+        self.assertEqual(pub["models"], ["m1", "m2"])
+        self.assertEqual(pub["model_configs"]["m2"]["context_window"], 256000)
+
+        st = self.rt.apply_preset("P1", "m2")
+        self.assertEqual(st["model"], "m2")
+        self.assertEqual(st["context_window"], 256000)
+        self.assertAlmostEqual(st["compact_threshold"], 0.75)
+
+        self.rt.rename_preset("P1", "P1-renamed", "https://p1-new.example/v1")
+        pub2 = [x for x in self.rt.list_public_presets() if x["name"] == "P1-renamed"][0]
+        self.assertEqual(pub2["key_tail"], "****9999")
+        self.assertEqual(pub2["base_url"], "https://p1-new.example/v1")
+        self.assertEqual(pub2["models"], ["m1", "m2"])
+        self.rt.delete_preset("P1-renamed")
+
     def test_http_server_auth_and_endpoints(self):
         server = LocalServer(self.rt)
         base = server.start()

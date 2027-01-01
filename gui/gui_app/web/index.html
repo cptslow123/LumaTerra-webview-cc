@@ -6,7 +6,7 @@
   <title>LumaTerra</title>
   <link rel="icon" type="image/png" href="/assets/icon.png">
   <link rel="shortcut icon" href="/favicon.ico">
-  <link rel="stylesheet" href="/static/style.css?v=20270102cb">
+  <link rel="stylesheet" href="/static/style.css?v=20270102cd">
   <script>window.__GUI_TOKEN__ = "__GUI_TOKEN__";</script>
 </head>
 <body>
@@ -61,7 +61,7 @@
         <button class="icon-btn" id="btnOpenTerminalPanel" title="打开终端面板">❯_</button>
       </div>
     </header>
-    <div class="welcome-floating-bar">
+    <div class="welcome-floating-bar-wrap">
       <div class="welcome-floating-bar" id="welcomeFloatingBar"><button class="icon-btn hidden" id="btnShowSidebar2">☰</button></div>
     </div>
 
@@ -71,7 +71,15 @@
           <img src="/assets/icon.png" alt="" class="hero-star-img">
           <h1 class="hero-title" id="heroGreetingTitle">Welcome</h1>
         </div>
-        <div class="composer-zone welcome-composer" id="welcomeComposerSlot"></div>
+        <div class="composer-zone welcome-composer" id="welcomeComposerSlot">
+          <div class="suggestion-chips" id="suggestionChips">
+            <button class="suggestion-chip" data-prompt="帮我整理和润色一份文档或说明：">✎ Write</button>
+            <button class="suggestion-chip" data-prompt="给我解释一下这个概念的原理和实际例子：">◒ Learn</button>
+            <button class="suggestion-chip" data-prompt="帮我查看当前工作区的代码结构，找出可以优化的地方并修改。">&lt;/&gt; Code</button>
+            <button class="suggestion-chip" data-prompt="帮我规划一下今天的任务清单和优先级：">☀ Life stuff</button>
+            <button class="suggestion-chip" data-prompt="用 Firecrawl 联网搜索今天最热门的 AI 新闻，整理成带链接的简报。">✳ Agent's choice</button>
+          </div>
+        </div>
       </div>
 
       <div class="chat-scroll hidden" id="chatScroll">
@@ -127,13 +135,6 @@
               <button class="send-btn" id="btnSend" title="发送 (Enter)">↵</button>
             </div>
           </div>
-        </div>
-        <div class="suggestion-chips" id="suggestionChips">
-          <button class="suggestion-chip" data-prompt="帮我整理和润色一份文档或说明：">✎ Write</button>
-          <button class="suggestion-chip" data-prompt="给我解释一下这个概念的原理和实际例子：">◒ Learn</button>
-          <button class="suggestion-chip" data-prompt="帮我查看当前工作区的代码结构，找出可以优化的地方并修改。">&lt;/&gt; Code</button>
-          <button class="suggestion-chip" data-prompt="帮我规划一下今天的任务清单和优先级：">☀ Life stuff</button>
-          <button class="suggestion-chip" data-prompt="用 Firecrawl 联网搜索今天最热门的 AI 新闻，整理成带链接的简报。">✳ Agent's choice</button>
         </div>
       </div>
       <div class="composer-footnote hidden" id="composerFootnote"></div>
@@ -197,22 +198,39 @@
 
       <section class="spane" id="spane-llm">
         <h2>模型与接口</h2>
-        <p class="muted-text">支持 OpenAI 兼容与 Anthropic Messages 接口。同一接口地址可配置多个模型（见底部模型下拉菜单分组）。</p>
+        <p class="muted-text">支持多个供应商 URL，每个供应商可挂多个模型，并为单个模型单独设置上下文窗口与自动压缩阈值。</p>
         <div class="form-grid">
           <label>接口协议</label>
           <select id="cfgProvider"><option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic Messages</option></select>
+          <label>供应商</label>
+          <div style="display:flex;gap:6px;align-items:center">
+            <select id="cfgProviderPresetSel" style="flex:1;height:35px;border:1px solid var(--border);background:var(--bg);border-radius:8px;padding:0 8px"><option value="">当前自定义接口</option></select>
+            <button type="button" class="pill-btn" id="btnLoadProviderPreset">载入</button>
+          </div>
           <label>Base URL</label>
           <input id="cfgBaseUrl" type="text" placeholder="https://api.deepseek.com 或中转站地址">
           <label>API Key</label>
           <div class="password-row"><input id="cfgApiKey" type="password" placeholder="留空保持当前 Key"><button type="button" class="icon-btn" id="btnToggleKeyVisibility">👁</button></div>
           <span></span><span class="muted-small" id="cfgMaskedKey"></span>
-          <label>模型名称</label>
-          <input id="cfgModel" type="text" placeholder="如 deepseek-chat">
+          <label>当前模型</label>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input id="cfgModel" type="text" placeholder="如 deepseek-chat" style="flex:1">
+            <button type="button" class="pill-btn" id="btnCfgFetchModels" title="用上方 URL 和 Key 拉取模型列表">拉取模型</button>
+            <button type="button" class="pill-btn" id="btnCfgAddModel" title="把当前模型加入指定供应商">加入供应商</button>
+          </div>
+          <span></span><div id="cfgFetchedModelsBox" class="cfg-fetched-box hidden"></div>
           <label>Firecrawl Key</label>
           <input id="cfgFirecrawlKey" type="password" placeholder="留空使用环境变量 FIRECRAWL_API_KEY">
           <span></span><span class="muted-small" id="cfgMaskedFcKey"></span>
           <label>默认思考强度</label>
           <select id="cfgEffort"><option value="default">默认</option><option value="off">关闭思考</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select>
+          <label>上下文窗口 (tokens)</label>
+          <input id="cfgContextWindow" type="number" min="4096" max="2000000" step="1000" value="128000">
+          <label>自动压缩阈值</label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="cfgCompactThreshold" type="number" min="30" max="95" step="1" value="80" style="flex:1">
+            <span class="muted-small" style="white-space:nowrap">% 达到后自动压缩</span>
+          </div>
         </div>
         <div class="modal-actions">
           <button class="pill-btn" id="btnTestConnection">测试连接</button>
@@ -223,10 +241,28 @@
 
       <section class="spane hidden" id="spane-presets">
         <h2>供应商预设</h2>
-        <p class="muted-text">把常用的接口 URL、Key 和模型存成预设，可在底部模型下拉菜单一键切换。</p>
-        <div class="preset-save-box">
-          <input id="presetNameInput" type="text" placeholder="预设名称，如：中转站-DeepSeek">
-          <button class="primary-btn" id="btnSavePreset">保存当前为预设</button>
+        <p class="muted-text">添加多个供应商（各自独立的 URL 和 Key），每个供应商下可添加多个模型；点击任意模型即可切换。</p>
+        <div class="provider-add-card">
+          <div class="provider-add-title">＋ 新增 / 更新供应商</div>
+          <div class="form-grid">
+            <label>供应商名称</label>
+            <input id="provNewName" type="text" placeholder="如：DeepSeek 官方 / Yuzu 中转">
+            <label>接口协议</label>
+            <select id="provNewProto"><option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic Messages</option></select>
+            <label>Base URL</label>
+            <input id="provNewUrl" type="text" placeholder="https://...">
+            <label>API Key</label>
+            <input id="provNewKey" type="password" placeholder="sk-...（更新同名供应商时留空保留原 Key）">
+            <label>首个模型</label>
+            <div style="display:flex;gap:6px">
+              <input id="provNewModel" type="text" placeholder="如 deepseek-chat" style="flex:1">
+              <button class="pill-btn" type="button" id="provNewFetchBtn">拉取模型</button>
+            </div>
+          </div>
+          <div id="provNewFetchBox" class="cfg-fetched-box hidden"></div>
+          <div class="modal-actions">
+            <button class="primary-btn" id="btnCreateProvider">保存供应商</button>
+          </div>
         </div>
         <div class="preset-list" id="presetList"></div>
       </section>
@@ -309,6 +345,6 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=20270102cc"></script>
+  <script src="/static/app.js?v=20270102cd"></script>
 </body>
 </html>
