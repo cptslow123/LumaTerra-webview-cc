@@ -8,6 +8,32 @@ from pathlib import Path
 GUI_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_WORKSPACE = GUI_ROOT.parent  # D:\ZHUO MIAN\小工具\Lightweight-LLM-Dialogue-Terminal
 
+
+def parse_context_window(value, default: int = 128000) -> int:
+    """Parse context window tokens supporting K/M suffixes, e.g. '128k', '1M', '1.5m', 200000."""
+    if value is None:
+        return default
+    if isinstance(value, (int, float)):
+        num = float(value)
+    else:
+        s = str(value).strip().replace(",", "").replace("_", "").lower()
+        if not s:
+            return default
+        mult = 1.0
+        if s.endswith("k"):
+            mult = 1000.0
+            s = s[:-1].strip()
+        elif s.endswith("m"):
+            mult = 1000000.0
+            s = s[:-1].strip()
+        try:
+            num = float(s) * mult
+        except ValueError as exc:
+            raise ValueError(f"无法识别上下文窗口大小：{value}（示例：128000、256k、1m）") from exc
+    if num <= 0:
+        return default
+    return max(4096, min(int(num), 2000000))
+
 DEFAULT_SYSTEM_PROMPT = (
     "你是一个桌面端编程与任务 Agent，运行在用户本地电脑上。"
     "你可以调用工具读写文件、精确编辑代码、运行 PowerShell 命令（pwsh），以及使用 Firecrawl 联网搜索和抓取网页。\n"
@@ -235,7 +261,7 @@ def load_config(env_path: Path | None = None, environ: dict[str, str] | None = N
         system_prompt=get("LLM_SYSTEM_PROMPT") or DEFAULT_SYSTEM_PROMPT,
         enable_tools=(get("LLM_ENABLE_TOOLS") or "1").lower() not in ("0", "false", "no", "off"),
         effort=effort,
-        context_window=max(4096, min(_int("LLM_CONTEXT_WINDOW", 128000), 2000000)),
+        context_window=parse_context_window(get("LLM_CONTEXT_WINDOW") or 128000, 128000),
         compact_threshold=max(0.3, min(float(get("LLM_COMPACT_THRESHOLD") or 0.8), 0.95)),
         workspace_root=ws_path.resolve(),
         permission_mode=perm_mode,

@@ -227,6 +227,9 @@ class LocalServer:
                         elif action == "add_model":
                             presets = runtime.add_preset_model(str(body.get("name") or ""), str(body.get("model") or ""), body.get("context_window"), body.get("compact_threshold"))
                             self._json(200, {"ok": True, "presets": presets})
+                        elif action == "add_models_batch":
+                            presets = runtime.add_preset_models(str(body.get("name") or ""), body.get("models") or [])
+                            self._json(200, {"ok": True, "presets": presets})
                         elif action == "remove_model":
                             presets = runtime.remove_preset_model(str(body.get("name") or ""), str(body.get("model") or ""))
                             self._json(200, {"ok": True, "presets": presets})

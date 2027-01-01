@@ -200,6 +200,22 @@ class AgentAndServerTests(unittest.TestCase):
         self.assertEqual(pub2["models"], ["m1", "m2"])
         self.rt.delete_preset("P1-renamed")
 
+    def test_context_window_km_parsing_and_batch_models(self):
+        from gui_app.config import parse_context_window
+        self.assertEqual(parse_context_window("128k"), 128000)
+        self.assertEqual(parse_context_window("1M"), 1000000)
+        self.assertEqual(parse_context_window("1.5m"), 1500000)
+        self.assertEqual(parse_context_window("200000"), 200000)
+        with self.assertRaises(ValueError):
+            parse_context_window("abc")
+        st = self.rt.update_config({"context_window": "256k", "save_env": False})
+        self.assertEqual(st["context_window"], 256000)
+        self.rt.save_preset({"name": "BatchP", "base_url": "https://bp.example/v1", "api_key": "sk-bp-1111", "model": "m1"})
+        self.rt.add_preset_models("BatchP", ["m2", "m3", "m1", "m4"])
+        pub = [x for x in self.rt.list_public_presets() if x["name"] == "BatchP"][0]
+        self.assertEqual(pub["models"], ["m1", "m2", "m3", "m4"])
+        self.rt.delete_preset("BatchP")
+
     def test_http_server_auth_and_endpoints(self):
         server = LocalServer(self.rt)
         base = server.start()

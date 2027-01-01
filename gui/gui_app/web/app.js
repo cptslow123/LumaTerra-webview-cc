@@ -75,6 +75,40 @@
   }
 
   function esc(s) { return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+  function parseCw(val, fallback = 128000) {
+    if (val === null || val === undefined) return fallback;
+    const s = String(val).trim().replace(/,/g, "").replace(/_/g, "").toLowerCase();
+    if (!s) return fallback;
+    const m = s.match(/^([0-9]+(?:\.[0-9]+)?)\s*([km])?$/);
+    if (!m) return null;
+    const mult = m[2] === "k" ? 1000 : (m[2] === "m" ? 1000000 : 1);
+    const n = Math.round(parseFloat(m[1]) * mult);
+    return Math.max(4096, Math.min(n, 2000000));
+  }
+  function formatCw(n) {
+    n = Number(n || 128000);
+    if (n >= 1000000 && n % 100000 === 0) return (n / 1000000).toFixed(1).replace(/\.0$/, "") + "m";
+    if (n >= 1000 && n % 1000 === 0) return (n / 1000) + "k";
+    return String(n);
+  }
+  function bindMultiChipBox(box, models, initiallySelected, renderFooter) {
+    const selected = new Set(initiallySelected || []);
+    box.innerHTML = `<div class="muted-small" style="padding:2px 4px 6px">可多选（点击标签切换选中，已选 <b class="mc-count">${selected.size}</b> 个）：</div>` +
+      `<div class="mc-chips">` + models.map(m => `<span class="cfg-fetched-item ${selected.has(m) ? "selected" : ""}" data-mc="${esc(m)}">${esc(m)}</span>`).join("") + `</div>` +
+      `<div class="mc-toolbar" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding:4px;align-items:center"></div>`;
+    const countEl = box.querySelector(".mc-count");
+    const toolbar = box.querySelector(".mc-toolbar");
+    const sync = () => {
+      countEl.textContent = String(selected.size);
+      box.querySelectorAll("[data-mc]").forEach(el => el.classList.toggle("selected", selected.has(el.dataset.mc)));
+    };
+    box.querySelectorAll("[data-mc]").forEach(el => el.onclick = () => {
+      const m = el.dataset.mc;
+      if (selected.has(m)) selected.delete(m); else selected.add(m);
+      sync();
+    });
+    renderFooter(toolbar, selected, sync);
+  }
   const COPY_ICON_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
   const CHECK_ICON_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 
@@ -811,7 +845,7 @@
     $("cfgBaseUrl").value = st.base_url || "";
     $("cfgModel").value = st.model || "";
     $("cfgEffort").value = state.effort;
-    if ($("cfgContextWindow")) $("cfgContextWindow").value = state.contextWindow;
+    if ($("cfgContextWindow")) $("cfgContextWindow").value = formatCw(state.contextWindow);
     if ($("cfgCompactThreshold")) $("cfgCompactThreshold").value = Math.round(state.compactThreshold * 100);
     if (typeof renderSettingsEffortSlider === "function") renderSettingsEffortSlider();
     $("cfgMaskedKey").textContent = `当前 Key：${st.masked_key || "未设置"}`;
@@ -1245,8 +1279,8 @@
         const pname = b.dataset.addModelFor;
         const m = await uiPrompt("添加模型", `为供应商「${pname}」添加模型 ID：`, "");
         if (!m) return;
-        const cw = await uiPrompt("上下文窗口（可选）", "输入该模型的上下文窗口 tokens（直接确定则用默认 128000）：", "128000");
-        const r = await api("/api/presets", "POST", { action: "add_model", name: pname, model: m, context_window: cw ? Number(cw) : 128000 });
+        const cw = await uiPrompt("上下文窗口（可选）", "输入该模型的上下文窗口（支持 K/M，如 128k、1m；直接确定默认 128k）：", "128k");
+        const r = await api("/api/presets", "POST", { action: "add_model", name: pname, model: m, context_window: cw || "128k" });
         if (r.ok) { await renderModelMenu(menu, r.presets); toast(`已给「${pname}」添加模型 ${m}`); }
         else toast(r.error || "添加失败", true);
       });
@@ -1389,14 +1423,16 @@
         chip.querySelector('[data-cfg="1"]').onclick = async (e) => {
           e.stopPropagation();
           const mc = (p.model_configs && p.model_configs[mname]) || {};
-          const cw = await uiPrompt(`「${mname}」上下文窗口`, "输入上下文窗口大小（tokens），如 128000、200000：", String(mc.context_window || p.context_window || 128000));
+          const cw = await uiPrompt(`「${mname}」上下文窗口`, "输入上下文窗口大小（支持 K/M，如 128k、1m 或 128000）：", formatCw(mc.context_window || p.context_window || 128000));
           if (!cw) return;
+          const parsedCw = parseCw(cw, null);
+          if (parsedCw === null) { toast("上下文窗口格式不正确，可填 128000、256k 或 1m", true); return; }
           const th = await uiPrompt("自动压缩阈值（%）", "当上下文估算 token 占用达到窗口的多少百分比时自动压缩早期历史（30–95）：", String(Math.round((mc.compact_threshold || p.compact_threshold || 0.8) * 100)));
           if (!th) return;
-          const r = await api("/api/presets", "POST", { action: "add_model", name: p.name, model: mname, context_window: Number(cw), compact_threshold: Number(th) / 100 });
+          const r = await api("/api/presets", "POST", { action: "add_model", name: p.name, model: mname, context_window: parsedCw, compact_threshold: Number(th) / 100 });
           if (r.ok) {
             toast("已保存该模型的上下文与阈值设置");
-            if (mname === state.model) await api("/api/config", "POST", { context_window: Number(cw), compact_threshold: Number(th) / 100, save_env: true }).then(x => x.ok && applyState(x.state));
+            if (mname === state.model) await api("/api/config", "POST", { context_window: parsedCw, compact_threshold: Number(th) / 100, save_env: true }).then(x => x.ok && applyState(x.state));
             loadPresetsIntoSettings();
           }
         };
@@ -1420,10 +1456,19 @@
         fbox.classList.remove("hidden"); fbox.textContent = "正在拉取模型…";
         const r = await api("/api/models", "POST", { preset_name: p.name });
         if (!r.ok) { fbox.textContent = r.error || "拉取失败"; return; }
-        fbox.innerHTML = `<div class="muted-small" style="padding:2px 4px">拉取到 ${r.models.length} 个模型（点击加入该供应商）：</div>` + r.models.map(m => `<span class="cfg-fetched-item" data-fm="${esc(m)}">${esc(m)}</span>`).join("");
-        fbox.querySelectorAll("[data-fm]").forEach(item => item.onclick = async () => {
-          const rr = await api("/api/presets", "POST", { action: "add_model", name: p.name, model: item.dataset.fm });
-          if (rr.ok) { item.classList.add("selected"); loadPresetsIntoSettings(); toast(`已添加 ${item.dataset.fm}`); }
+        const existing = (p.models && p.models.length) ? p.models.slice() : (p.model ? [p.model] : []);
+        bindMultiChipBox(fbox, r.models, existing, (toolbar, selected, sync) => {
+          toolbar.innerHTML = `<button type="button" class="pill-btn btn-apply">加入选中（已选 <span class="n">${selected.size}</span> 个）</button><button type="button" class="pill-btn btn-all">全选</button><button type="button" class="pill-btn btn-clear">清空</button>`;
+          const mo = new MutationObserver(() => { toolbar.querySelector(".n").textContent = String(selected.size); });
+          mo.observe(fbox.querySelector(".mc-count"), { childList: true });
+          toolbar.querySelector(".btn-all").onclick = () => { r.models.forEach(m => selected.add(m)); sync(); toolbar.querySelector(".n").textContent = String(selected.size); };
+          toolbar.querySelector(".btn-clear").onclick = () => { selected.clear(); sync(); toolbar.querySelector(".n").textContent = "0"; };
+          toolbar.querySelector(".btn-apply").onclick = async () => {
+            if (!selected.size) { toast("请先勾选要添加的模型"); return; }
+            const rr = await api("/api/presets", "POST", { action: "add_models_batch", name: p.name, models: Array.from(selected) });
+            if (rr.ok) { loadPresetsIntoSettings(); toast(`已给「${p.name}」批量添加模型`); }
+            else toast(rr.error || "添加失败", true);
+          };
         });
       };
       row.querySelector('[data-a="edit"]').onclick = async () => {
@@ -1572,7 +1617,8 @@
       box.classList.add(r.ok ? "ok" : "fail"); box.textContent = r.message;
     };
     $("btnSaveLlmConfig").onclick = async () => {
-      const cw = Math.max(4096, Number($("cfgContextWindow").value || 128000));
+      const cw = parseCw($("cfgContextWindow").value, 128000);
+      if (cw === null) { toast("上下文窗口格式不正确，可填 128000、256k 或 1m", true); return; }
       const th = Math.max(30, Math.min(95, Number($("cfgCompactThreshold").value || 80))) / 100;
       const r = await api("/api/config", "POST", { provider: $("cfgProvider").value, base_url: $("cfgBaseUrl").value, api_key: $("cfgApiKey").value, firecrawl_api_key: $("cfgFirecrawlKey").value, model: $("cfgModel").value, effort: $("cfgEffort").value, context_window: cw, compact_threshold: th, save_env: true });
       if (r.ok) { applyState(r.state); $("cfgApiKey").value = ""; $("cfgFirecrawlKey").value = ""; toast("已保存模型配置"); }
@@ -1585,13 +1631,24 @@
       const box = $("provNewFetchBox"); box.classList.remove("hidden"); box.textContent = "正在拉取模型…";
       const r = await api("/api/models", "POST", { base_url: $("provNewUrl").value.trim(), api_key: $("provNewKey").value.trim(), provider: $("provNewProto").value });
       if (!r.ok) { box.textContent = r.error || "拉取失败"; return; }
-      box.innerHTML = `<div class="muted-small" style="padding:2px 4px">拉取到 ${r.models.length} 个模型（点击填入“首个模型”）：</div>` + r.models.map(m => `<span class="cfg-fetched-item" data-pm="${esc(m)}">${esc(m)}</span>`).join("");
-      box.querySelectorAll("[data-pm]").forEach(it => it.onclick = () => { $("provNewModel").value = it.dataset.pm; box.classList.add("hidden"); });
+      const curModels = $("provNewModel").value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+      bindMultiChipBox(box, r.models, curModels, (toolbar, selected, sync) => {
+        const applyBtn = document.createElement("button");
+        applyBtn.type = "button"; applyBtn.className = "pill-btn";
+        applyBtn.textContent = "填入选中的模型到上方输入框";
+        applyBtn.onclick = () => {
+          $("provNewModel").value = Array.from(selected).join(", ");
+          toast(`已填入 ${selected.size} 个模型，点击“保存供应商”一次性全部加入`);
+        };
+        toolbar.appendChild(applyBtn);
+      });
     };
     $("btnCreateProvider").onclick = async () => {
-      const name = $("provNewName").value.trim(), url = $("provNewUrl").value.trim(), model = $("provNewModel").value.trim();
+      const name = $("provNewName").value.trim(), url = $("provNewUrl").value.trim();
+      const modelList = $("provNewModel").value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+      const model = modelList[0] || "";
       if (!name || !url || !model) { toast("请填写供应商名称、Base URL 和模型", true); return; }
-      const r = await api("/api/presets", "POST", { action: "save", name, provider: $("provNewProto").value, base_url: url, api_key: $("provNewKey").value.trim() || null, model });
+      const r = await api("/api/presets", "POST", { action: "save", name, provider: $("provNewProto").value, base_url: url, api_key: $("provNewKey").value.trim() || null, model, models: modelList });
       if (r.ok) {
         $("provNewName").value = ""; $("provNewUrl").value = ""; $("provNewKey").value = ""; $("provNewModel").value = ""; $("provNewFetchBox").classList.add("hidden");
         loadPresetsIntoSettings(); toast(`已保存供应商「${name}」`);
@@ -1607,7 +1664,7 @@
       $("cfgModel").value = (p.models && p.models[0]) || p.model || "";
       $("cfgApiKey").value = ""; $("cfgApiKey").placeholder = `留空使用已存 Key（${p.key_tail || ""}）`;
       const mc = (p.model_configs && p.model_configs[$("cfgModel").value]) || {};
-      $("cfgContextWindow").value = mc.context_window || p.context_window || 128000;
+      $("cfgContextWindow").value = formatCw(mc.context_window || p.context_window || 128000);
       $("cfgCompactThreshold").value = Math.round((mc.compact_threshold || p.compact_threshold || 0.8) * 100);
       toast(`已载入「${pname}」参数，点击“保存并应用”生效（或点“拉取模型”选择模型）`);
     };
@@ -1617,25 +1674,44 @@
       const body = selPreset ? { preset_name: selPreset } : { base_url: $("cfgBaseUrl").value.trim(), api_key: $("cfgApiKey").value.trim(), provider: $("cfgProvider").value };
       const r = await api("/api/models", "POST", body);
       if (!r.ok) { box.textContent = r.error || "拉取失败"; return; }
-      box.innerHTML = `<div class="muted-small" style="padding:2px 4px">拉取到 ${r.models.length} 个模型（点击设为当前模型，保存后生效）：</div>` + r.models.map(m => `<span class="cfg-fetched-item ${m === $("cfgModel").value ? "selected" : ""}" data-cfm="${esc(m)}">${esc(m)}</span>`).join("");
-      box.querySelectorAll("[data-cfm]").forEach(it => it.onclick = () => {
-        $("cfgModel").value = it.dataset.cfm;
-        box.querySelectorAll(".cfg-fetched-item").forEach(x => x.classList.remove("selected"));
-        it.classList.add("selected");
+      bindMultiChipBox(box, r.models, [$("cfgModel").value.trim()], (toolbar, selected, sync) => {
+        toolbar.innerHTML = `<button type="button" class="pill-btn b-add">批量加入供应商</button><button type="button" class="pill-btn b-set">设为当前模型（取首个选中）</button><button type="button" class="pill-btn b-all">全选</button>`;
+        toolbar.querySelector(".b-all").onclick = () => { r.models.forEach(m => selected.add(m)); sync(); };
+        toolbar.querySelector(".b-set").onclick = () => {
+          const first = Array.from(selected)[0];
+          if (!first) { toast("请先勾选至少一个模型"); return; }
+          $("cfgModel").value = first;
+          toast(`当前模型已设为 ${first}（点“保存并应用”生效）`);
+        };
+        toolbar.querySelector(".b-add").onclick = async () => {
+          if (!selected.size) { toast("请先勾选要添加的模型"); return; }
+          const url = $("cfgBaseUrl").value.trim();
+          const pname = selPreset || $("cfgProviderPresetSel").value || await uiPrompt("加入供应商", "把这些模型加入哪个供应商？输入名称（同名自动合并）：", (url.replace(/^https?:\/\//, "").split("/")[0] || "供应商"));
+          if (!pname) return;
+          const mArr = Array.from(selected);
+          const first = $("cfgModel").value.trim() || mArr[0];
+          let rr = await api("/api/presets", "POST", { action: "save", name: pname, provider: $("cfgProvider").value, base_url: url, api_key: $("cfgApiKey").value.trim() || null, model: first, models: mArr });
+          if (rr.ok) {
+            loadPresetsIntoSettings();
+            $("cfgModel").value = first;
+            toast(`已把 ${mArr.length} 个模型加入供应商「${pname}」，当前模型设为 ${first}`);
+          } else toast(rr.error || "加入失败", true);
+        };
       });
     };
     $("btnCfgAddModel").onclick = async () => {
-      const model = $("cfgModel").value.trim(), url = $("cfgBaseUrl").value.trim();
-      if (!model || !url) { toast("请先填写 Base URL 和模型名称", true); return; }
+      const models = $("cfgModel").value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+      const model = models[0] || "", url = $("cfgBaseUrl").value.trim();
+      if (!model || !url) { toast("请先填写 Base URL 和模型名称（可用逗号分隔多个模型批量添加）", true); return; }
       const pname = $("cfgProviderPresetSel").value || await uiPrompt("保存到供应商", "为这组 URL + 模型命名一个供应商名称（同名会合并追加模型）：", (url.replace(/^https?:\/\//, "").split("/")[0] || "供应商"));
       if (!pname) return;
-      const cw = Number($("cfgContextWindow").value || 128000), th = Number($("cfgCompactThreshold").value || 80) / 100;
-      // Save preset (merges models on backend) and set its model_configs
-      let r = await api("/api/presets", "POST", { action: "save", name: pname, provider: $("cfgProvider").value, base_url: url, api_key: $("cfgApiKey").value.trim() || null, model, context_window: cw, compact_threshold: th });
+      const cw = parseCw($("cfgContextWindow").value, 128000), th = Number($("cfgCompactThreshold").value || 80) / 100;
+      if (cw === null) { toast("上下文窗口格式不正确，可填 128000、256k 或 1m", true); return; }
+      let r = await api("/api/presets", "POST", { action: "save", name: pname, provider: $("cfgProvider").value, base_url: url, api_key: $("cfgApiKey").value.trim() || null, model, models, context_window: cw, compact_threshold: th });
       if (r.ok) {
         await api("/api/presets", "POST", { action: "add_model", name: pname, model, context_window: cw, compact_threshold: th });
         loadPresetsIntoSettings();
-        toast(`已把模型 ${model} 加入供应商「${pname}」`);
+        toast(`已把 ${models.length} 个模型加入供应商「${pname}」`);
       }
     };
 

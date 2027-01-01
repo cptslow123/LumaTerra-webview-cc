@@ -413,3 +413,7 @@ a { color: var(--accent); }
 .thinking-live-status .t-preview { display: none; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: var(--text-muted); margin-left: 8px; -webkit-mask-image: linear-gradient(to right, #000 80%, transparent 100%); mask-image: linear-gradient(to right, #000 80%, transparent 100%); }
 .thinking-live-status.collapsed .t-preview { display: block; }
 .thinking-box.live.user-collapsed .thinking-scroll { display: none !important; }
+
+.mc-chips { max-height: 180px; overflow-y: auto; display: flex; flex-wrap: wrap; }
+.mc-chips .cfg-fetched-item { user-select: none; }
+.mc-chips .cfg-fetched-item.selected { background: var(--accent-soft); font-weight: 600; }

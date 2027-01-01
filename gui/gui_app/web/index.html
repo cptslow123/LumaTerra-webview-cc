@@ -6,7 +6,7 @@
   <title>LumaTerra</title>
   <link rel="icon" type="image/png" href="/assets/icon.png">
   <link rel="shortcut icon" href="/favicon.ico">
-  <link rel="stylesheet" href="/static/style.css?v=20270102d3">
+  <link rel="stylesheet" href="/static/style.css?v=20270102d4">
   <script>window.__GUI_TOKEN__ = "__GUI_TOKEN__";</script>
 </head>
 <body>
@@ -234,7 +234,10 @@
             <div id="cfgEffortSlider" class="effort-slider-panel"></div>
           </div>
           <label>上下文窗口 (tokens)</label>
-          <input id="cfgContextWindow" type="number" min="4096" max="2000000" step="1000" value="128000">
+          <div>
+            <input id="cfgContextWindow" type="text" placeholder="如 128k、1m 或 128000" value="128k" style="width:100%">
+            <div class="muted-small" style="margin-top:4px">支持 K / M 简写（如 256k、1m、1.5M），也可直接填数字</div>
+          </div>
           <label>自动压缩阈值</label>
           <div style="display:flex;gap:8px;align-items:center">
             <input id="cfgCompactThreshold" type="number" min="30" max="95" step="1" value="80" style="flex:1">
@@ -354,6 +357,6 @@
   </div>
 </div>
 
-  <script src="/static/app.js?v=20270102d3"></script>
+  <script src="/static/app.js?v=20270102d4"></script>
 </body>
 </html>

@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .config import AppConfig
+from .config import AppConfig, parse_context_window
 from .llm import LLMClient, LLMError, image_block, make_user_message, message_plain_text, sanitize_history
 from .permissions import ApprovalManager
 from .tools import ToolExecutor, ToolResult
@@ -383,7 +383,7 @@ class AgentRuntime:
                     raise ValueError("无效思考强度")
                 self.config.effort = e
             if "context_window" in updates and updates["context_window"] is not None:
-                self.config.context_window = max(4096, min(int(updates["context_window"]), 2000000))
+                self.config.context_window = parse_context_window(updates["context_window"], self.config.context_window)
             if "compact_threshold" in updates and updates["compact_threshold"] is not None:
                 self.config.compact_threshold = max(0.3, min(float(updates["compact_threshold"]), 0.95))
             if "user_name" in updates:
@@ -1078,7 +1078,7 @@ class AgentRuntime:
             "model_configs": model_configs,
             "api_key": str(profile.get("api_key") or (existing or {}).get("api_key") or self.config.api_key),
             "effort": str(profile.get("effort") or (existing or {}).get("effort") or self.config.effort),
-            "context_window": int(profile.get("context_window") or (existing or {}).get("context_window") or self.config.context_window),
+            "context_window": parse_context_window(profile.get("context_window") or (existing or {}).get("context_window") or self.config.context_window, self.config.context_window),
             "compact_threshold": float(profile.get("compact_threshold") or (existing or {}).get("compact_threshold") or self.config.compact_threshold),
         }
         presets = [x for x in self.list_presets() if x.get("name") != name]
@@ -1101,12 +1101,32 @@ class AgentRuntime:
         mc = dict(target.get("model_configs") or {})
         mc_entry = dict(mc.get(model) or {})
         if context_window:
-            mc_entry["context_window"] = max(4096, min(int(context_window), 2000000))
+            mc_entry["context_window"] = parse_context_window(context_window, 128000)
         if compact_threshold:
             mc_entry["compact_threshold"] = max(0.3, min(float(compact_threshold), 0.95))
         if mc_entry:
             mc[model] = mc_entry
         target["model_configs"] = mc
+        self._presets_path.write_text(json.dumps(presets[:50], ensure_ascii=False, indent=2), encoding="utf-8")
+        return self.list_public_presets()
+
+    def add_preset_models(self, name: str, models: list[Any]) -> list[dict[str, Any]]:
+        presets = self.list_presets()
+        target = next((x for x in presets if x.get("name") == name), None)
+        if target is None:
+            raise ValueError(f"找不到供应商：{name}")
+        cur = list(target.get("models") or ([target["model"]] if target.get("model") else []))
+        added = 0
+        for m in models or []:
+            ms = str(m).strip()
+            if ms and ms not in cur:
+                cur.append(ms)
+                added += 1
+        if not cur:
+            raise ValueError("模型列表不能为空")
+        target["models"] = cur
+        if not target.get("model"):
+            target["model"] = cur[0]
         self._presets_path.write_text(json.dumps(presets[:50], ensure_ascii=False, indent=2), encoding="utf-8")
         return self.list_public_presets()
 
