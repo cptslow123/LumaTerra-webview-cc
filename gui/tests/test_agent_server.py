@@ -313,5 +313,156 @@ class AgentAndServerTests(unittest.TestCase):
             self.assertIn(marker, html)
 
 
+class PlanGoalResumeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        cfg = load_config(env_path=Path(self.tmp.name) / ".env", environ={})
+        cfg.data_dir = Path(self.tmp.name) / "data"
+        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        cfg.workspace_root = Path(self.tmp.name) / "ws"
+        cfg.workspace_root.mkdir()
+        cfg.env_path = Path(self.tmp.name) / ".env"
+        cfg.save_env = lambda *a, **kw: None
+        cfg.api_key = "sk-t"
+        cfg.model = "m"
+        cfg.enable_tools = True
+        self.cfg = cfg
+        self.requests = []
+        self.queue = []
+        test_ref = self
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            test_ref.requests.append(body)
+            if test_ref.queue:
+                item = test_ref.queue.pop(0)
+                if callable(item):
+                    return item(body)
+                return item
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([{"choices": [{"delta": {"content": "默认"}}]}]))
+
+        self.http_client = httpx.Client(transport=httpx.MockTransport(handler))
+        self.rt = AgentRuntime(cfg, http_client=self.http_client)
+        self.rt.approvals.auto_decider = lambda info: "allow_once"
+
+    def tearDown(self):
+        self.rt.close()
+        self.http_client.close()
+        self.tmp.cleanup()
+
+    def _wait_idle(self, timeout=20):
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout:
+            if not self.rt.running and self.rt._title_pending == 0:
+                time.sleep(0.1)
+                return
+            time.sleep(0.03)
+        raise AssertionError("not idle")
+
+    def test_todo_tool_and_goal_injection(self):
+        tc_todo = json.dumps({"action": "set", "items": ["整理文档", "核对链接", "汇总修改"]}, ensure_ascii=False)
+        tc_goal = json.dumps({"action": "create", "goal": "完善项目文档"}, ensure_ascii=False)
+        tc_upd = json.dumps({"action": "update", "id": 1, "status": "completed"}).encode("utf-8")
+
+        self.queue.append(httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "t1", "function": {"name": "to-do-items", "arguments": tc_todo}}]}}]},
+        ])))
+        self.queue.append(httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "g1", "function": {"name": "goal", "arguments": tc_goal}}]}}]},
+        ])))
+        self.queue.append(httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "u1", "function": {"name": "to-do-items", "arguments": json.dumps({"action": "update", "id": 1, "status": "completed"})}}]}}]},
+        ])))
+        self.queue.append(httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([{"choices": [{"delta": {"content": "已建立清单"}}]}])))
+
+        self.rt.start_chat("列三步计划并创建目标")
+        self._wait_idle()
+        snap = self.rt.tools.plan_ui_snapshot()
+        self.assertEqual((snap["done"], snap["total"]), (1, 3))
+        self.assertEqual(self.rt.tools.goal["text"], "完善项目文档")
+        self.rt.goal_mode = True
+        inj = self.rt._context_injector()
+        self.assertIn("整理文档", inj)
+        self.assertIn("goal：完善项目文档", inj)
+
+        # Verify injection in actual HTTP request body after todo tool used
+        self.responses_queue_clear_and_push_text("完成")
+        self.rt.start_chat("继续下一步")
+        self._wait_idle()
+        last_body_text = json.dumps(self.requests[-1], ensure_ascii=False)
+        self.assertIn("整理文档", last_body_text)
+        self.assertIn("goal：完善项目文档", last_body_text)
+
+        # todo/goal tools unaffected by web search toggle
+        self.rt.update_config({"enable_tools": False}, save_env=False)
+        names = [sp["name"] for sp in self.rt.tools.active_tool_specs()]
+        self.assertIn("to-do-items", names)
+        self.assertIn("goal", names)
+        self.assertNotIn("web_search", names)
+
+    def responses_queue_clear_and_push_text(self, text):
+        self.queue.clear()
+        self.queue.append(httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([{"choices": [{"delta": {"content": text}}]}])))
+
+    def test_goal_loop_hidden_requests_and_early_stop_and_cap(self):
+        tc_goal = json.dumps({"action": "create", "goal": "修复测试并上线"})
+
+        def first_resp(body):
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "gc1", "function": {"name": "goal", "arguments": tc_goal}}]}}]},
+            ]))
+
+        self.queue.append(first_resp)
+        self.queue.append(httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([{"choices": [{"delta": {"content": "开始推进"}}]}])))
+        # Hidden round 1 -> still work; Hidden round 2 -> goal complete!
+        self.queue.append(httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([{"choices": [{"delta": {"content": "第一步完成"}}]}])))
+        self.queue.append(httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "gdone", "function": {"name": "goal", "arguments": "{\"action\":\"complete\"}"}}]}}]},
+        ])))
+        self.queue.append(httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([{"choices": [{"delta": {"content": "目标全部完成"}}]}])))
+
+        self.rt.goal_mode = True
+        self.rt.start_chat("推进目标")
+        self._wait_idle()
+
+        # Only ONE user message visible in UI (hidden goal prompts are NOT user bubbles)
+        ui_users = [x for x in self.rt.ui_backlog if x.get("type") == "user"]
+        self.assertEqual(len(ui_users), 1)
+        # UI has faint continuation lines ("已继续目标") instead
+        conts = [x for x in self.rt.ui_backlog if x.get("type") == "continuation"]
+        self.assertEqual(len(conts), 2)
+        self.assertTrue(self.rt.tools.goal.get("completed"))
+        # Model context DOES contain hidden prompt with exact wording
+        self.assertTrue(any("目标未完成：" in str(m.get("content")) and "可用“goal”tool进行目标创建，修改和完成" in str(m.get("content")) for m in self.rt.messages if m["role"] == "user"))
+
+        # Test 16-round hard cap
+        self.rt.tools.goal = {"text": "永远完不成的目标", "completed": False}
+        self.queue.clear()
+        for _ in range(40):
+            self.responses_queue_clear_and_push_text("仍在努力") if False else None
+            self.queue.append(httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([{"choices": [{"delta": {"content": "仍在努力"}}]}])))
+        self.rt.goal_mode = True
+        self.rt.start_chat("继续跑")
+        self._wait_idle(timeout=30)
+        round_evs = [e for e in self.rt.events if e["type"] == "goal_loop_round"]
+        last_runs = [e["data"]["round"] for e in round_evs[-16:]]
+        self.assertEqual(last_runs, list(range(1, 17)))
+
+    def test_resume_interrupted_task_and_plan_persistence(self):
+        self.rt.todo_seed = None
+        self.rt.tools._tool_to_do_items({"action": "set", "items": ["A", "B"]})
+        # Simulate session reload preserves todos
+        self.rt.tools.load_plan_state()
+        self.assertEqual(len(self.rt.tools.todos), 2)
+
+        self.responses_queue_clear_and_push_text("接着完成剩余工作")
+        self.rt.can_resume = True
+        self.rt.resume_task()
+        self._wait_idle()
+        self.assertFalse(self.rt.can_resume)
+        self.assertEqual(len([x for x in self.rt.ui_backlog if x.get("type") == "user"]), 0)
+        self.assertTrue(any(x.get("type") == "continuation" for x in self.rt.ui_backlog))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -160,7 +160,35 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "required": ["url"],
         },
     },
+    {
+        "name": "to-do-items",
+        "description": "管理当前会话的待办事项列表（拆解步骤、查看、更新、标记完成）。处理复杂多步任务时先 set 创建步骤，完成某一步后及时标记完成，用户界面会实时显示进度。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["view", "set", "add", "update"], "description": "view 查看；set 用完整列表替换；add 追加任务；update 更新任务状态或文本"},
+                "items": {"type": "array", "items": {"type": "string"}, "description": "action 为 set 时的完整任务文本列表"},
+                "task": {"type": "string", "description": "action 为 add 时要添加的任务文本"},
+                "id": {"type": "integer", "description": "action 为 update 时要更新的任务编号（从 1 开始）"},
+                "status": {"type": "string", "enum": ["pending", "in_progress", "completed"], "description": "任务状态：pending 待做，in_progress 进行中，completed 已完成（划掉）"},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "goal",
+        "description": "管理当前任务目标（goal 模式）。可创建目标、修改目标描述、或在确认目标全部达成后标记目标完成（complete）。只有全部目标要求真正满足后才调用 complete。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["create", "update", "complete", "view"], "description": "create 创建目标，update 修改目标，complete 标记目标已完成，view 查看当前目标"},
+                "goal": {"type": "string", "description": "目标的具体内容描述（create/update 时必填）"},
+            },
+            "required": ["action"],
+        },
+    },
 ]
+
 
 
 def find_shell(pwsh_path: str = "") -> str:
@@ -214,6 +242,7 @@ def _kill_process_tree(proc: subprocess.Popen[Any]) -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except Exception:
         try:
@@ -379,12 +408,17 @@ class ToolExecutor:
         self._proc_lock = threading.Lock()
         self._active_procs: list[subprocess.Popen[Any]] = []
         self.enable_web_tools = config.enable_tools
+        self.todos: list[dict[str, Any]] = []
+        self.goal: dict[str, Any] = {"text": "", "completed": False}
+        self._state_lock = threading.Lock()
+        self.on_state_change = None
 
     def set_session(self, session_id: str) -> None:
         self.session_id = session_id
         self.session_dir = self.config.data_dir / "attachments" / session_id
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self.backups = BackupTracker(self.config.data_dir / "backups", session_id)
+        self.load_plan_state()
 
     def close(self) -> None:
         self.kill_all_processes()
@@ -408,10 +442,128 @@ class ToolExecutor:
     def active_tool_specs(self) -> list[dict[str, Any]]:
         specs: list[dict[str, Any]] = []
         for spec in TOOL_SPECS:
-            if spec["name"] in ("web_search", "web_scrape") and not (self.config.enable_tools and self.enable_web_tools):
+            if spec["name"] in ("web_search", "web_scrape") and not (self.config.enable_tools and self.enable_web_tools) and spec["name"] not in ("to-do-items", "goal"):
                 continue
             specs.append(spec)
         return specs
+
+
+    @property
+    def _plan_file(self) -> Path:
+        return self.config.data_dir / "sessions" / f"{self.session_id}.plan.json"
+
+    def load_plan_state(self) -> None:
+        with self._state_lock:
+            p = self._plan_file
+            self.todos = []
+            self.goal = {"text": "", "completed": False}
+            if p.is_file():
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    self.todos = data.get("todos", []) if isinstance(data.get("todos"), list) else []
+                    self.goal = data.get("goal") if isinstance(data.get("goal"), dict) else {"text": "", "completed": False}
+                except (ValueError, OSError):
+                    pass
+
+    def _save_plan_state(self) -> None:
+        with self._state_lock:
+            self._plan_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._plan_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"todos": self.todos, "goal": self.goal}, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(self._plan_file)
+        if callable(self.on_state_change):
+            try:
+                self.on_state_change(self.plan_ui_snapshot())
+            except Exception:
+                pass
+
+    def plan_ui_snapshot(self) -> dict[str, Any]:
+        with self._state_lock:
+            total = len(self.todos)
+            done = sum(1 for t in self.todos if t.get("status") == "completed")
+            return {"todos": list(self.todos), "done": done, "total": total, "goal": dict(self.goal)}
+
+    def todo_text_summary(self) -> str:
+        if not self.todos:
+            return "当前待办列表为空。"
+        lines = []
+        for i, t in enumerate(self.todos, 1):
+            mark = "✅ [已完成]" if t.get("status") == "completed" else ("🔵 [进行中]" if t.get("status") == "in_progress" else "⬜ [待办]")
+            lines.append(f"{i}. {mark} {t.get('text', '')}")
+        done = sum(1 for t in self.todos if t.get("status") == "completed")
+        return f"当前待办进度：{done}/{len(self.todos)} 已完成\n" + "\n".join(lines)
+
+    def _tool_to_do_items(self, args: dict[str, Any]) -> ToolResult:
+        action = str(args.get("action") or "view").lower()
+        with self._state_lock:
+            if action == "view":
+                pass
+            elif action == "set":
+                raw_items = args.get("items")
+                if isinstance(raw_items, list):
+                    new_todos = []
+                    for it in raw_items:
+                        if isinstance(it, str):
+                            new_todos.append({"text": it, "status": "pending"})
+                        elif isinstance(it, dict):
+                            st = it.get("status", "pending")
+                            new_todos.append({"text": str(it.get("text") or it.get("title") or ""), "status": st if st in ("pending", "in_progress", "completed") else "pending"})
+                    self.todos = new_todos
+            elif action == "add":
+                txt = str(args.get("task") or "").strip()
+                if txt:
+                    self.todos.append({"text": txt, "status": "pending"})
+            elif action == "update":
+                tid = args.get("id")
+                try:
+                    idx = int(tid) - 1
+                except (TypeError, ValueError):
+                    return ToolResult(model_text="update 需要提供整数 id（从 1 开始）", is_error=True)
+                if not (0 <= idx < len(self.todos)):
+                    return ToolResult(model_text=f"待办编号 {tid} 不存在（当前共 {len(self.todos)} 项）", is_error=True)
+                st = str(args.get("status") or "").strip()
+                if st in ("pending", "in_progress", "completed"):
+                    self.todos[idx]["status"] = st
+                if args.get("text"):
+                    self.todos[idx]["text"] = str(args["text"])
+            else:
+                return ToolResult(model_text=f"不支持的 to-do-items action: {action}", is_error=True)
+        self._save_plan_state()
+        snap = self.plan_ui_snapshot()
+        return ToolResult(
+            model_text=self.todo_text_summary(),
+            ui={"kind": "todo", "done": snap["done"], "total": snap["total"], "todos": snap["todos"]},
+        )
+
+    def _tool_goal(self, args: dict[str, Any]) -> ToolResult:
+        action = str(args.get("action") or "view").lower()
+        with self._state_lock:
+            if action == "view":
+                txt = self.goal.get("text") or "（尚未设置目标）"
+                state_str = "已完成" if self.goal.get("completed") else "进行中"
+            elif action == "create":
+                g = str(args.get("goal") or "").strip()
+                if not g:
+                    return ToolResult(model_text="create 目标需要提供 goal 文本", is_error=True)
+                self.goal = {"text": g, "completed": False}
+            elif action == "update":
+                g = str(args.get("goal") or "").strip()
+                if not g:
+                    return ToolResult(model_text="update 目标需要提供 goal 文本", is_error=True)
+                self.goal["text"] = g
+                self.goal["completed"] = False
+            elif action == "complete":
+                self.goal["completed"] = True
+            else:
+                return ToolResult(model_text=f"不支持的 goal action: {action}", is_error=True)
+        self._save_plan_state()
+        if action == "view":
+            msg = f"当前目标（{state_str}）：{txt}"
+        elif action == "complete":
+            msg = f"目标已标记完成：{self.goal.get('text', '')}"
+        else:
+            msg = f"目标已{'创建' if action == 'create' else '更新'}：{self.goal.get('text', '')}"
+        return ToolResult(model_text=msg, ui={"kind": "goal", **self.plan_ui_snapshot()["goal"]})
 
     def resolve_file(self, raw_path: str, write: bool, tool: str) -> tuple[Path | None, str | None]:
         if not raw_path or not str(raw_path).strip():
@@ -452,6 +604,10 @@ class ToolExecutor:
                 return self._web_search(arguments)
             if name == "web_scrape":
                 return self._web_scrape(arguments)
+            if name == "to-do-items":
+                return self._tool_to_do_items(arguments)
+            if name == "goal":
+                return self._tool_goal(arguments)
             return ToolResult(model_text=f"未知工具：{name}", ui={}, is_error=True)
         except Exception as exc:
             return ToolResult(model_text=f"工具 {name} 执行失败：{type(exc).__name__}: {exc}", ui={"error": str(exc)}, is_error=True)
@@ -750,7 +906,7 @@ class ToolExecutor:
                 cmd.extend(["-g", glob])
             cmd.extend(["--", query, str(abs_path)])
             try:
-                proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+                proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
                 used_rg = True
                 for line in proc.stdout.splitlines():
                     m = re.match(r"^(.*):(\d+):(.*)$", line)
@@ -819,7 +975,11 @@ class ToolExecutor:
         encoding_prefix = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; "
         script = encoding_prefix + command
         cmd_args = [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]
-        creation_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        # Never pop up a visible terminal window for pwsh/powershell/rg/taskkill
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = 0  # SW_HIDE
         t0 = time.monotonic()
         proc = subprocess.Popen(
             cmd_args,
@@ -831,6 +991,7 @@ class ToolExecutor:
             encoding="utf-8",
             errors="replace",
             creationflags=creation_flags,
+            startupinfo=startupinfo,
         )
         with self._proc_lock:
             self._active_procs.append(proc)

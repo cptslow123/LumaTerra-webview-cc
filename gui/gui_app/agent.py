@@ -235,7 +235,10 @@ class AgentRuntime:
         self.session: SessionRecord = rec
         self.title_manual = bool(self.store.get_meta(rec.session_id).get('title_manual', False))
         self.answers_since_title = 0
+        self.goal_mode = False
+        self.can_resume = False
         self.tools.set_session(rec.session_id)
+        self.tools.on_state_change = lambda snap: self.emit('plan_updated', snap)
 
     def emit(self, event_type: str, data: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
@@ -288,6 +291,9 @@ class AgentRuntime:
                 "session_title": self.session.title,
                 "session_count": len(self.messages),
                 "context_stats": self.context_stats(),
+                "goal_mode": self.goal_mode,
+                "can_resume": self.can_resume and not self.running,
+                "plan": self.tools.plan_ui_snapshot(),
                 "running": self.running or self.compacting,
                 "current_step": self.current_step,
                 "sessions": self.store.list_all(),
@@ -315,6 +321,14 @@ class AgentRuntime:
                 if e not in ("default", "off", "low", "medium", "high"):
                     raise ValueError("无效思考强度")
                 self.config.effort = e
+            if "goal_mode" in updates:
+                self.goal_mode = bool(updates["goal_mode"])
+            if "goal_text" in updates:
+                gtext = str(updates["goal_text"]).strip()
+                if gtext:
+                    self.tools.goal = {"text": gtext, "completed": False}
+                    self.tools._save_plan_state()
+                    self.emit("plan_updated", self.tools.plan_ui_snapshot())
             if "enable_tools" in updates:
                 self.config.enable_tools = bool(updates["enable_tools"])
                 self.tools.enable_web_tools = self.config.enable_tools
@@ -418,6 +432,25 @@ class AgentRuntime:
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return {"session_id": self.session.session_id, "title": clean}
 
+    def update_plan_from_ui(self, todos: Any = None, goal: Any = None) -> dict[str, Any]:
+        with self.tools._state_lock:
+            if isinstance(todos, list):
+                cleaned = []
+                for t in todos[:50]:
+                    if isinstance(t, dict) and str(t.get("text", "")).strip():
+                        st = t.get("status", "pending")
+                        cleaned.append({"text": str(t["text"]).strip()[:200], "status": st if st in ("pending", "in_progress", "completed") else "pending"})
+                self.tools.todos = cleaned
+            if isinstance(goal, dict):
+                self.tools.goal = {
+                    "text": str(goal.get("text") or "").strip()[:300],
+                    "completed": bool(goal.get("completed", False)),
+                }
+        self.tools._save_plan_state()
+        snap = self.tools.plan_ui_snapshot()
+        self.emit("plan_updated", snap)
+        return snap
+
     def new_session(self, workspace_root: str | None = None) -> dict[str, Any]:
         with self.lock:
             if self.running or self.compacting:
@@ -494,23 +527,61 @@ class AgentRuntime:
             return str(args.get("url", ""))
         return json.dumps(args, ensure_ascii=False)[:100]
 
+    def _context_injector(self) -> str:
+        snap = self.tools.plan_ui_snapshot()
+        parts: list[str] = []
+        if snap["todos"]:
+            done = snap["done"]
+            total = snap["total"]
+            lines = [f"当前待办事项（{done}/{total} 已完成，可用 to-do-items 工具查看、更新或完成）："]
+            for i, t in enumerate(snap["todos"], 1):
+                st = "已完成" if t.get("status") == "completed" else ("进行中" if t.get("status") == "in_progress" else "未完成")
+                lines.append(f"{i}. [{st}] {t.get('text', '')}")
+            parts.append("\n".join(lines))
+        else:
+            parts.append("当前待办事项为空。复杂多步任务可使用 to-do-items 工具创建步骤清单。")
+        if self.goal_mode:
+            g = snap["goal"]
+            if g.get("text"):
+                status_str = "已完成" if g.get("completed") else "未完成"
+                parts.append(f"goal：{g['text']}\n目标状态：{status_str}（可用 goal 工具创建、修改或在全部达成后调用 complete 标记完成）")
+            else:
+                parts.append("goal：（尚未明确设定目标文本，请根据用户请求设定目标；完成后用 goal 工具的 complete 标记完成）\n目标状态：未完成")
+        return "\n\n".join(parts)
+
     def start_chat(self, text: str, attachments: list[dict[str, Any]] | None = None) -> None:
         with self.lock:
             if self.running or self.compacting:
-                raise RuntimeError('上一条消息仍在处理中，请先停止或等待完成')
-            text = (text or '').strip()
+                raise RuntimeError("上一条消息仍在处理中，请先停止或等待完成")
+            text = (text or "").strip()
             attachments = attachments or []
             if not text and not attachments:
-                raise ValueError('消息内容不能为空')
+                raise ValueError("消息内容不能为空")
             self.cancel_event = threading.Event()
             self.approvals.cancel_event = self.cancel_event
             self.running = True
             self.current_step = 0
+            self.can_resume = False
 
-        preview_files = [{'name': a.get('name', '附件'), 'kind': a.get('kind', 'file')} for a in attachments]
-        self.emit('turn_start', {'text': text, 'attachments': preview_files, 'session_id': self.session.session_id})
-        thread = threading.Thread(target=self._run_chat_worker, args=(text, attachments), daemon=True)
+        preview_files = [{"name": a.get("name", "附件"), "kind": a.get("kind", "file")} for a in attachments]
+        self.emit("turn_start", {"text": text, "attachments": preview_files, "session_id": self.session.session_id})
+        thread = threading.Thread(target=self._run_chat_worker, args=(text, attachments, True), daemon=True)
         thread.start()
+
+    def resume_task(self) -> dict[str, Any]:
+        """Continue an interrupted task without creating a new user question bubble."""
+        with self.lock:
+            if self.running or self.compacting:
+                raise RuntimeError("当前任务正在运行中")
+            self.cancel_event = threading.Event()
+            self.approvals.cancel_event = self.cancel_event
+            self.running = True
+            self.current_step = 0
+            self.can_resume = False
+        self.emit("resume_start", {})
+        thread = threading.Thread(target=self._run_chat_worker, args=("", [], False), daemon=True)
+        thread.start()
+        return {"ok": True}
 
     def _build_user_message(self, text: str, attachments: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         images: list[dict[str, Any]] = []
@@ -566,7 +637,7 @@ class AgentRuntime:
         msg = make_user_message(combined, images=images if images else None)
         return msg, file_pills
 
-    def _run_chat_worker(self, raw_text: str, attachments: list[dict[str, Any]]) -> None:
+    def _run_chat_worker(self, raw_text: str, attachments: list[dict[str, Any]], is_new_user_turn: bool = True) -> None:
         ui_tool_cards: dict[str, dict[str, Any]] = {}
         current_tc_lookup: dict[int, str] = {}
         ui_results: dict[str, ToolResult] = {}
@@ -642,15 +713,20 @@ class AgentRuntime:
             self.emit("thinking", {"chunk": chunk})
 
         try:
-            user_msg, display_files = self._build_user_message(raw_text, attachments)
-            self._save_ui({'type': 'user', 'text': raw_text, 'files': display_files, 'time': time.time()})
-            with self.lock:
-                self.messages.append(user_msg)
-            self._save_message(user_msg)
-            meta0 = self.store.get_meta(self.session.session_id)
-            if meta0.get('title'):
-                self.session.title = meta0['title']
-            self.emit('user_persisted', {'text': raw_text, 'files': display_files})
+            if is_new_user_turn:
+                user_msg, display_files = self._build_user_message(raw_text, attachments)
+                self._save_ui({'type': 'user', 'text': raw_text, 'files': display_files, 'time': time.time()})
+                with self.lock:
+                    self.messages.append(user_msg)
+                self._save_message(user_msg)
+                meta0 = self.store.get_meta(self.session.session_id)
+                if meta0.get('title'):
+                    self.session.title = meta0['title']
+                self.emit('user_persisted', {'text': raw_text, 'files': display_files})
+            else:
+                # Resume interrupted task: emit lightweight continuation marker
+                self.emit("continuation_marker", {"text": "已继续任务"})
+                self._save_ui({"type": "continuation", "text": "已继续任务"})
 
             self.llm.run_agent_turn(
                 messages=self.messages,
@@ -662,16 +738,56 @@ class AgentRuntime:
                 on_tool_start=on_tool_start,
                 on_tool_end=on_tool_end,
                 on_message=on_message,
-                on_notice=lambda msg: self.emit("notice", {"text": msg}),
+                on_notice=lambda msg: self.emit('notice', {'text': msg}),
                 on_step=lambda step, mx: self._update_step(step, mx),
                 cancel_event=self.cancel_event,
                 max_steps=self.config.max_steps,
+                context_injector=self._context_injector,
             )
+            flush_segment()
+
+            # Goal mode auto-loop: up to 16 rounds; hidden prompt NOT shown as user bubble, UI shows faint "已继续目标"
+            goal_rounds = 0
+            max_goal_rounds = 16
+            while (self.goal_mode and not self.cancel_event.is_set() and goal_rounds < max_goal_rounds):
+                g = self.tools.goal
+                if g.get("completed"):
+                    break
+                gtext = g.get("text") or "完成用户设定的目标"
+                goal_rounds += 1
+                hidden_prompt = f"目标未完成：{gtext}。请继续工作。可用“goal”tool进行目标创建，修改和完成。请结合当前待办继续推进，直到目标达成后调用 goal 工具 complete。"
+                hidden_msg = make_user_message(hidden_prompt)
+                with self.lock:
+                    self.messages.append(hidden_msg)
+                self._save_message(hidden_msg)
+                self.emit("goal_loop_round", {"round": goal_rounds, "max": max_goal_rounds, "text": f"已继续目标 ({goal_rounds}/{max_goal_rounds})"})
+                self._save_ui({"type": "continuation", "text": "已继续目标"})
+                self.llm.run_agent_turn(
+                    messages=self.messages,
+                    tool_specs=self.tools.active_tool_specs(),
+                    tool_executor=exec_final,
+                    on_text=on_text_chunk,
+                    on_thinking=on_thinking_chunk,
+                    on_tool_start=on_tool_start,
+                    on_tool_end=on_tool_end,
+                    on_message=on_message,
+                    on_notice=lambda msg: self.emit('notice', {'text': msg}),
+                    on_step=lambda step, mx: self._update_step(step, mx),
+                    cancel_event=self.cancel_event,
+                    max_steps=self.config.max_steps,
+                    context_injector=self._context_injector,
+                )
+                flush_segment()
+
+            if self.goal_mode and goal_rounds >= max_goal_rounds and not self.tools.goal.get("completed") and not self.cancel_event.is_set():
+                self.emit("notice", {"text": f"目标循环已达上限 {max_goal_rounds} 轮，已自动停止（可点击继续任务接着推进）。"})
             flush_segment()
             meta = self.store.get_meta(self.session.session_id)
             if meta.get("title"):
                 self.session.title = meta["title"]
+            self.can_resume = bool(self.cancel_event.is_set())
             self.emit("done", {
+                "can_resume": self.can_resume,
                 "stopped": self.cancel_event.is_set(),
                 "session_id": self.session.session_id,
                 "title": self.session.title,
@@ -682,10 +798,12 @@ class AgentRuntime:
             if (not self.cancel_event.is_set()) and ((self.answers_since_title == 1) or (self.answers_since_title > 1 and (self.answers_since_title - 1) % 5 == 0)):
                 self._schedule_auto_title()
         except LLMError as exc:
+            self.can_resume = True
             flush_segment()
             self.emit("error", {"message": str(exc)})
             self._save_ui({"type": "error", "message": str(exc)})
         except Exception as exc:  # noqa: BLE001
+            self.can_resume = True
             flush_segment()
             self.emit("error", {"message": f"运行异常：{type(exc).__name__}: {exc}"})
             self._save_ui({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
@@ -702,7 +820,7 @@ class AgentRuntime:
     def stop(self) -> dict[str, Any]:
         self.cancel_event.set()
         self.tools.kill_all_processes()
-        self.emit("notice", {"text": "正在停止当前任务…"})
+        self.emit("notice", {"text": "正在停止当前任务…（可稍后点击继续任务）"})
         return {"ok": True}
 
     def compact_history(self) -> dict[str, Any]:

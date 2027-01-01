@@ -5,7 +5,7 @@
   const state = {
     seq: 0, running: false, permissionMode: "workspace", enableTools: true,
     workspaceRoot: "", currentSessionId: "", model: "", provider: "openai", effort: "default",
-    theme: "light", sessions: [], modifiedFiles: [], maxSteps: 50, current_step: 0,
+    theme: "light", goalMode: false, canResume: false, sessions: [], modifiedFiles: [], maxSteps: 50, current_step: 0,
     pendingApprovalId: null, readonlyView: false, presets: [], terminalItems: [], session_title: "New chat",
   };
   let attachments = [];
@@ -129,28 +129,72 @@
   function setChatMode(isChat) {
     $("chatScroll").classList.toggle("is-chat", isChat);
     $("chatScroll").classList.toggle("is-welcome", !isChat);
+    document.querySelector(".main-area").classList.toggle("is-welcome", !isChat);
     $("messagesContainer").classList.toggle("hidden", !isChat);
     $("welcomeHero").classList.toggle("hidden", isChat);
     $("topHeader").classList.toggle("hidden", !isChat);
     $("welcomeFloatingBar").classList.toggle("hidden", isChat);
+    if ($("suggestionChips")) $("suggestionChips").classList.toggle("hidden", isChat);
   }
 
   function resetStreamState() {
-    curAssistant = null; curThinkingBox = null; curThinkingTextEl = null; curThinkingContent = "";
+    curAssistant = null; activeTurnAssistant = null; curThinkingBox = null; curThinkingTextEl = null; curThinkingContent = "";
     curProseEl = null; curProseText = "";
     toolCards.clear(); approvalCards.clear(); progressCards.clear();
     state.pendingApprovalId = null;
   }
 
+  function attachAssistantCopyBtn(a) {
+    if (!a) return;
+    if (!a.copyRow) {
+      const row = document.createElement("div");
+      row.className = "msg-actions-row";
+      const btn = document.createElement("button");
+      btn.className = "copy-msg-btn-ai";
+      btn.textContent = "复制回答";
+      btn.title = "复制本次回答内容";
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const holder = a.body;
+        const txt = Array.from(holder.querySelectorAll(".prose")).map(p => p.innerText).join("\n\n");
+        navigator.clipboard.writeText(txt).then(() => {
+          btn.textContent = "已复制 ✓";
+          setTimeout(() => btn.textContent = "复制回答", 1500);
+        });
+      };
+      row.appendChild(btn);
+      a.copyBtnAdded = true;
+      a.copyRow = row;
+    }
+    if (a.copyRow.parentNode !== a.body || a.body.lastElementChild !== a.copyRow) {
+      a.body.appendChild(a.copyRow);
+    }
+  }
+
+  let activeTurnAssistant = null;
   function ensureAssistantBlock() {
-    if (curAssistant && document.body.contains(curAssistant.el)) return curAssistant;
+    if (curAssistant && curAssistant.el && document.body.contains(curAssistant.el)) return curAssistant;
+    if (activeTurnAssistant && activeTurnAssistant.el && document.body.contains(activeTurnAssistant.el)) {
+      curAssistant = activeTurnAssistant;
+      return curAssistant;
+    }
     setChatMode(true);
     const block = document.createElement("div");
     block.className = "msg-block msg-assistant";
-    block.innerHTML = '<div class="assistant-avatar"><span class="coral-star">✳</span></div><div class="assistant-body"></div>';
+    block.innerHTML = '<div class="assistant-avatar"><img src="/assets/icon.png" alt="" class="avatar-icon-img"></div><div class="assistant-body"></div>';
     $("messagesContainer").appendChild(block);
     curAssistant = { el: block, body: block.querySelector(".assistant-body"), avatar: block.querySelector(".assistant-avatar") };
+    activeTurnAssistant = curAssistant;
     return curAssistant;
+  }
+
+  function cleanupEmptyAssistantBlocks() {
+    document.querySelectorAll("#messagesContainer .msg-assistant").forEach(b => {
+      const body = b.querySelector(".assistant-body");
+      if (!body || !body.children.length || !(body.textContent || "").trim()) {
+        if (b !== (curAssistant && curAssistant.el)) b.remove();
+      }
+    });
   }
 
   function finalizeThinking() {
@@ -225,6 +269,7 @@
       curProseEl.innerHTML = renderMarkdown(curProseText, false);
       bindCopyButtons(curProseEl);
     }
+    if (curAssistant) attachAssistantCopyBtn(curAssistant);
     curProseEl = null; curProseText = "";
   }
 
@@ -347,6 +392,7 @@
 
   function onToolStart(ev) {
     finalizeProse();
+    if (curAssistant && curAssistant.copyRow && document.body.contains(curAssistant.copyRow)) curAssistant.copyRow.remove();
     toolArgsById.set(ev.id, ev.args || {});
     const card = createToolCard({ ...ev, status: "running" });
     // FIFO: replace the earliest pending parameter-progress card for this tool (or name match)
@@ -362,6 +408,7 @@
   }
 
   function onToolEnd(ev) {
+    if (curAssistant) attachAssistantCopyBtn(curAssistant);
     const existing = toolCards.get(ev.id);
     const args = toolArgsById.get(ev.id) || {};
     const card = createToolCard({ id: ev.id, name: ev.name, args, summary: ev.summary, status: ev.status, ui: ev.ui, resultPreview: ev.result_preview });
@@ -440,16 +487,18 @@
   }
 
   function appendNotice(text) {
-    ensureAssistantBlock();
+    finalizeProse();
     const el = document.createElement("div");
     el.className = "notice-pill"; el.textContent = text;
-    $("messagesContainer").appendChild(el);
+    const a = (activeTurnAssistant && document.body.contains(activeTurnAssistant.el)) ? activeTurnAssistant : ensureAssistantBlock();
+    if (a.copyRow) a.copyRow.remove();
+    a.body.appendChild(el);
+    if (a.copyRow) a.body.appendChild(a.copyRow);
     scrollToBottom();
   }
 
   function appendErrorBanner(msg) {
     finalizeProse();
-    ensureAssistantBlock();
     const el = document.createElement("div");
     el.className = "error-banner"; el.textContent = msg;
     $("messagesContainer").appendChild(el);
@@ -458,13 +507,14 @@
 
   let lastUserBlock = null;
   function buildUserHtml(text, files) {
+    // returns inner HTML of .msg-user
     let html = "";
     if (files && files.length) {
       html += '<div class="user-files">' + files.map(f => f.preview
         ? `<span class="file-chip"><img src="${f.preview}" alt="">${esc(f.name)}</span>`
         : `<span class="file-chip">📄 ${esc(f.name)}</span>`).join("") + "</div>";
     }
-    if (text) html += `<div class="user-bubble">${esc(text)}</div>`;
+    if (text) html += `<div class="user-bubble-wrap"><div class="user-bubble">${esc(text)}</div><button class="copy-msg-btn" data-copy-text="${esc(text)}" title="复制问题">复制</button></div>`;
     return html;
   }
 
@@ -473,6 +523,8 @@
     const block = document.createElement("div");
     block.className = "msg-block msg-user";
     block.innerHTML = buildUserHtml(text, files);
+    cleanupEmptyAssistantBlocks();
+    curAssistant = null;
     $("messagesContainer").appendChild(block);
     scrollToBottom(true);
     return block;
@@ -519,6 +571,8 @@
   function handleEvent(type, data) {
     switch (type) {
       case "turn_start":
+        finalizeProse();
+        curAssistant = null; activeTurnAssistant = null;
         state.running = true; setChatMode(true);
         lastUserBlock = appendUserBlock(data.text, data.attachments || []);
         updateSessionDots(true, false);
@@ -535,10 +589,17 @@
       case "text": appendTextChunk(data.chunk || ""); break;
       case "tool_progress": onToolProgress(data); break;
       case "tool_start": onToolStart(data); break;
-      case "tool_end": onToolEnd(data); break;
+      case "tool_end":
+        onToolEnd(data);
+        if (data.ui && data.ui.kind === "todo") renderTodoPanel({ todos: data.ui.todos, done: data.ui.done, total: data.ui.total, goal: state.goalCache || {} });
+        break;
       case "approval_required": renderApprovalCard(data); break;
       case "approval_resolved": onApprovalResolved(data); break;
       case "notice": appendNotice(data.text || ""); break;
+      case "plan_updated": state.goalCache = data.goal || state.goalCache; renderTodoPanel(data); break;
+      case "continuation_marker": addContinuationLine(data.text || "已继续任务"); break;
+      case "goal_loop_round": addContinuationLine("已继续目标"); break;
+      case "resume_start": activeTurnAssistant = null; curAssistant = null; state.running = true; $("btnResumeTask").classList.add("hidden"); updateRunningUi({ running: true, current_step: 0, max_steps: state.maxSteps }); break;
       case "step":
         state.current_step = data.current;
         if (state.running) $("stepIndicator").textContent = `步骤 ${data.current}/${data.max}`;
@@ -564,6 +625,7 @@
         break;
       case "done":
         finalizeProse(); wrapTurnToolsIntoSummary(); state.running = false;
+        if (data.can_resume) $("btnResumeTask").classList.remove("hidden"); else $("btnResumeTask").classList.add("hidden"); curAssistant = null; activeTurnAssistant = null; cleanupEmptyAssistantBlocks();
         if (data.stopped) appendNotice("已停止生成（已生成的部分保留在上下文中）");
         api('/api/state').then(r => { if (r.ok && r.state.context_stats) { $('composerFootnote').textContent = `上下文约 ${r.state.context_stats.est_tokens.toLocaleString()} tokens（${r.state.context_stats.messages} 条消息）`; updateContextRing(r.state.context_stats.est_tokens, r.state.context_stats.messages); } });
         if (data.title) { $("sessionTitleLabel").textContent = data.title; state.session_title = data.title; }
@@ -572,7 +634,7 @@
         refreshSessionsList();
         break;
       case "error":
-        state.running = false; appendErrorBanner(data.message || "发生错误");
+        state.running = false; appendErrorBanner(data.message || "发生错误"); $("btnResumeTask").classList.remove("hidden");
         updateSessionDots(false, false);
         break;
       case "state_idle":
@@ -661,6 +723,7 @@
     $("cfgPwshPath").value = st.pwsh_path || "";
     if ($("cfgMaskedFcKey")) $("cfgMaskedFcKey").textContent = `当前 Firecrawl Key：${st.masked_firecrawl_key || "未设置"}`;
 
+    applyGoalAndResumeState(st);
     renderSessionList();
     updateRunningUi({ running: st.running, current_step: st.current_step, max_steps: st.max_steps });
     refreshDiffPanel();
@@ -710,6 +773,141 @@
     if (baseUrl) body.base_url = baseUrl;
     const res = await api("/api/config", "POST", body);
     if (res.ok) { applyState(res.state); closeAllMenus(); toast(`模型已切换为 ${res.state.model}`); }
+  }
+
+
+  let todoCollapsed = false;
+  let currentPlanCache = { todos: [], done: 0, total: 0, goal: { text: "", completed: false } };
+
+  async function savePlanToBackend(partial) {
+    const payload = {};
+    if (partial.todos !== undefined) payload.todos = partial.todos;
+    if (partial.goal !== undefined) payload.goal = partial.goal;
+    const res = await api("/api/plan/update", "POST", payload);
+    if (res.ok) {
+      currentPlanCache = res.plan;
+      renderTodoPanel(currentPlanCache);
+    }
+  }
+
+  function renderTodoPanel(plan) {
+    if (plan && plan.todos !== undefined) {
+      currentPlanCache = { todos: plan.todos || [], done: plan.done || 0, total: plan.total !== undefined ? plan.total : (plan.todos || []).length, goal: plan.goal || currentPlanCache.goal };
+    }
+    const p = currentPlanCache;
+    const panel = $("todoPanel");
+    if (!p.todos || !p.todos.length) {
+      panel.classList.add("hidden");
+    } else {
+      panel.classList.remove("hidden");
+      panel.classList.toggle("collapsed", todoCollapsed);
+      $("todoCountText").textContent = `${p.done || 0} out of ${p.total || p.todos.length} tasks completed`;
+      $("btnToggleTodoPanel").textContent = todoCollapsed ? "⌄" : "⌃";
+      const ol = $("todoList");
+      const prevScroll = ol.scrollTop;
+      ol.innerHTML = "";
+      p.todos.forEach((t, i) => {
+        const st = t.status || "pending";
+        const li = document.createElement("li");
+        li.className = st;
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "todo-checkbox";
+        cb.checked = st === "completed";
+        cb.title = "勾选完成/取消完成";
+        cb.addEventListener("change", async () => {
+          const arr = currentPlanCache.todos.map(x => ({ ...x }));
+          arr[i].status = cb.checked ? "completed" : "pending";
+          await savePlanToBackend({ todos: arr });
+        });
+        const num = document.createElement("span");
+        num.className = "todo-num"; num.textContent = `${i + 1}.`;
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.className = "todo-text-input";
+        inp.value = t.text || "";
+        inp.spellcheck = false;
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); inp.blur(); }
+          if (e.key === "Escape") { inp.value = currentPlanCache.todos[i].text; inp.blur(); }
+        });
+        inp.addEventListener("change", async () => {
+          const val = inp.value.trim();
+          if (val && val !== currentPlanCache.todos[i].text) {
+            const arr = currentPlanCache.todos.map(x => ({ ...x }));
+            arr[i].text = val;
+            await savePlanToBackend({ todos: arr });
+          } else inp.value = currentPlanCache.todos[i].text;
+        });
+        const del = document.createElement("button");
+        del.className = "todo-del-btn"; del.textContent = "×"; del.title = "删除此待办";
+        del.addEventListener("click", async () => {
+          const arr = currentPlanCache.todos.filter((_, idx) => idx !== i);
+          await savePlanToBackend({ todos: arr });
+        });
+        li.append(cb, num, inp, del);
+        ol.appendChild(li);
+      });
+      const addLi = document.createElement("li");
+      addLi.className = "todo-add-row";
+      addLi.innerHTML = `<span class="todo-status-dot">＋</span><input type="text" class="todo-new-input" id="todoNewInput" placeholder="添加待办事项…（回车添加）" spellcheck="false">`;
+      addLi.querySelector("input").addEventListener("keydown", async (e) => {
+        if (e.key === "Enter" && !e.isComposing) {
+          const val = e.target.value.trim();
+          if (val) {
+            const arr = (currentPlanCache.todos || []).map(x => ({ ...x }));
+            arr.push({ text: val, status: "pending" });
+            todoCollapsed = false;
+            await savePlanToBackend({ todos: arr });
+            setTimeout(() => { const ni = document.getElementById("todoNewInput"); if (ni) ni.focus(); }, 50);
+          }
+        }
+      });
+      ol.appendChild(addLi);
+      ol.scrollTop = prevScroll;
+    }
+
+    const goalB = $("goalBanner");
+    const g = p.goal || {};
+    if (g.text || state.goalMode) {
+      goalB.classList.remove("hidden");
+      if (!goalB.querySelector("#goalInlineInput") || document.activeElement !== goalB.querySelector("#goalInlineInput")) {
+        goalB.innerHTML = `<span class="goal-tag">goal</span><input type="text" class="goal-inline-input" id="goalInlineInput" value="${esc(g.text || "")}" placeholder="点击输入目标…" spellcheck="false"><span class="goal-state-badge">${g.completed ? "已完成" : ""}</span>`;
+        const ginp = goalB.querySelector("#goalInlineInput");
+        ginp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); ginp.blur(); }
+        });
+        ginp.addEventListener("change", async () => {
+          const v = ginp.value.trim();
+          await savePlanToBackend({ goal: { text: v, completed: false } });
+        });
+      }
+    } else {
+      goalB.classList.add("hidden");
+    }
+  }
+
+  function applyGoalAndResumeState(st) {
+    state.goalMode = !!st.goal_mode;
+    $("btnGoalMode").classList.toggle("active", state.goalMode);
+    $("btnGoalMode").title = state.goalMode ? "目标模式已开启（自动续跑，最多16轮；点击关闭）" : "目标模式：开启后自动注入 goal 并在未完成时自动续跑（最多16轮）";
+    const cr = !!st.can_resume && !state.running;
+    $("btnResumeTask").classList.toggle("hidden", !cr);
+    if (st.plan) { state.goalCache = st.plan.goal; renderTodoPanel(st.plan); }
+  }
+
+  function addContinuationLine(text) {
+    setChatMode(true);
+    finalizeProse();
+    const a = ensureAssistantBlock();
+    const el = document.createElement("div");
+    el.className = "continuation-line";
+    el.textContent = text || "已继续目标";
+    // Move copy button below continuation line
+    if (a.copyRow && document.body.contains(a.copyRow)) a.copyRow.remove();
+    a.body.appendChild(el);
+    if (a.copyRow && document.body.contains(a.body)) a.body.appendChild(a.copyRow);
+    scrollToBottom(true);
   }
 
   function closeAllMenus() { document.querySelectorAll(".dropdown-menu").forEach(m => m.classList.add("hidden")); }
@@ -931,8 +1129,11 @@
     if (!items || !items.length) { setChatMode(false); return; }
     setChatMode(true);
     for (const it of items) {
-      if (it.type === "user" || it.role === "user") appendUserBlock(it.text || "", it.files || []);
-      else if (it.type === "assistant") {
+      if (it.type === "user" || it.role === "user") {
+        finalizeProse();
+        curAssistant = null; activeTurnAssistant = null;
+        appendUserBlock(it.text || "", it.files || []);
+      } else if (it.type === "assistant") {
         const hasThinking = it.thinking && it.thinking.trim(), hasText = it.text && it.text.trim();
         if (!hasThinking && !hasText) continue;
         ensureAssistantBlock();
@@ -1202,6 +1403,8 @@
 
   const SLASH_COMMANDS = [
     { cmd: "/compact", label: "压缩上下文", desc: "将早期对话压缩为摘要，保留最近 4 条消息" },
+    { cmd: "/goal", label: "切换目标模式", desc: "开启/关闭目标模式（自动注入 goal 并最多续跑 16 轮）" },
+    { cmd: "/todo", label: "查看待办", desc: "展开/收起输入框上方的待办面板" },
     { cmd: "/new", label: "新建会话", desc: "清空当前窗口并开始新会话（/clear 同效）" },
     { cmd: "/web", label: "切换联网搜索", desc: "开启或关闭 Firecrawl 联网工具" },
     { cmd: "/model", label: "选择模型/供应商", desc: "打开模型与供应商预设菜单" },
@@ -1232,6 +1435,8 @@
     $("promptInput").value = "";
     autoResizeTextarea();
     if (cmd === "/compact") compactContext();
+    else if (cmd === "/goal") $("btnGoalMode").click();
+    else if (cmd === "/todo") { if ($("todoPanel").classList.contains("hidden")) toast("当前还没有待办事项"); else $("btnToggleTodoPanel").click(); }
     else if (cmd === "/new") newSession();
     else if (cmd === "/web") toggleWebTools();
     else if (cmd === "/model") openModelMenu($("menuModel")).then(() => $("menuModel").classList.remove("hidden"));
@@ -1247,6 +1452,20 @@
   function bindEvents() {
 
   $("messagesContainer").addEventListener("click", (e) => {
+    const copyBtn = e.target.closest(".copy-msg-btn");
+    if (copyBtn) {
+      let txt = copyBtn.dataset.copyText;
+      if (txt === undefined || txt === null) {
+        const holder = copyBtn.closest(".msg-assistant");
+        txt = holder ? Array.from(holder.querySelectorAll(".prose")).map(p => p.innerText).join("\n\n") : "";
+      }
+      navigator.clipboard.writeText(txt).then(() => {
+        const orig = copyBtn.textContent;
+        copyBtn.textContent = "已复制 ✓";
+        setTimeout(() => { copyBtn.textContent = orig; }, 1400);
+      });
+      return;
+    }
     const h = e.target.closest(".thinking-header");
     if (h && h.parentElement && h.parentElement.classList.contains("thinking-box")) {
       h.parentElement.classList.toggle("open");
@@ -1289,6 +1508,37 @@
       await api("/api/config", "POST", { theme: next, save_env: true });
     };
 
+
+    $("btnGoalMode").onclick = async () => {
+      const next = !state.goalMode;
+      if (next) {
+        const curG = (state.goalCache && state.goalCache.text) || "";
+        const g = window.prompt("开启目标模式：请输入本次的 goal 目标（留空则由 AI 用 goal 工具创建）：", curG);
+        if (g === null) return;
+        const payload = { goal_mode: true, save_env: false };
+        if (g.trim()) payload.goal_text = g.trim();
+        const r = await api("/api/config", "POST", payload);
+        if (r.ok) { applyGoalAndResumeState(r.state); toast("目标模式已开启（目标完成后自动停止，最多 16 轮）"); }
+      } else {
+        const r = await api("/api/config", "POST", { goal_mode: false, save_env: false });
+        if (r.ok) { applyGoalAndResumeState(r.state); toast("已关闭目标自动续跑模式"); }
+      }
+    };
+    $("btnResumeTask").onclick = async () => {
+      const r = await api("/api/resume", "POST", {});
+      if (r.ok) {
+        $("btnResumeTask").classList.add("hidden");
+        state.running = true;
+        updateRunningUi({ running: true, current_step: 0, max_steps: state.maxSteps });
+      }
+    };
+    $("btnToggleTodoPanel").onclick = (e) => {
+      e.stopPropagation();
+      todoCollapsed = !todoCollapsed;
+      $("todoPanel").classList.toggle("collapsed", todoCollapsed);
+      $("btnToggleTodoPanel").textContent = todoCollapsed ? "⌄" : "⌃";
+    };
+    $("todoHeader").onclick = () => { $("btnToggleTodoPanel").click(); };
     $("btnWebToggle").onclick = toggleWebTools;
     if ($("ctxPill")) $("ctxPill").onclick = compactContext;
     $("btnAttach").onclick = () => $("filePicker").click();

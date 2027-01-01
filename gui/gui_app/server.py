@@ -152,6 +152,11 @@ class LocalServer:
                     if path == "/api/chat":
                         runtime.start_chat(str(body.get("text") or ""), body.get("attachments") or [])
                         self._json(200, {"ok": True})
+                    elif path == "/api/plan/update":
+                        plan = runtime.update_plan_from_ui(body.get("todos"), body.get("goal"))
+                        self._json(200, {"ok": True, "plan": plan})
+                    elif path == "/api/resume":
+                        self._json(200, runtime.resume_task())
                     elif path == "/api/stop":
                         self._json(200, runtime.stop())
                     elif path == "/api/approve":

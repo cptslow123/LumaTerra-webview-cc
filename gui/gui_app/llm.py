@@ -450,6 +450,7 @@ class LLMClient:
         cancel_event: threading.Event | None,
         on_thinking: TextCallback | None = None,
         on_tool_progress: Callable[[int, str, str, int], None] | None = None,
+        context_injector: Callable[[], str] | None = None,
     ) -> tuple[str, list[dict[str, Any]]]:
         if not self.config.api_key:
             raise LLMError("未设置模型 API Key。请点击左下角“设置”填写 API Key 与接口地址。")
@@ -460,7 +461,7 @@ class LLMClient:
             payload: dict[str, Any] = {
                 "model": self.config.model,
                 "max_tokens": self.config.max_tokens,
-                "system": self.config.system_prompt,
+                "system": self._system_with_context(context_injector),
                 "messages": to_anthropic_messages(messages),
                 "stream": stream,
             }
@@ -471,7 +472,7 @@ class LLMClient:
         else:
             payload = {
                 "model": self.config.model,
-                "messages": to_openai_messages(messages, self.config.system_prompt),
+                "messages": to_openai_messages(messages, self._system_with_context(context_injector)),
                 "max_tokens": self.config.max_tokens,
                 "stream": stream,
             }
@@ -504,6 +505,14 @@ class LLMClient:
             raise LLMError(f"模型请求超时（>{self.config.timeout:.0f}s）。请检查接口地址或增大超时时间。") from exc
         except httpx.HTTPError as exc:
             raise LLMError(f"模型接口网络连接失败：{exc}") from exc
+
+    def _system_with_context(self, context_injector: Callable[[], str] | None) -> str:
+        base = self.config.system_prompt or ""
+        if context_injector:
+            extra = (context_injector() or "").strip()
+            if extra:
+                return (base + "\n\n" if base else "") + extra
+        return base
 
     @staticmethod
     def _is_effort_unsupported(body_text: str) -> bool:
@@ -657,6 +666,7 @@ class LLMClient:
         on_step: Callable[[int, int], None] | None = None,
         cancel_event: threading.Event | None = None,
         max_steps: int = MAX_TOOL_STEPS,
+        context_injector: Callable[[], str] | None = None,
     ) -> list[dict[str, Any]]:
         """Run an agentic loop up to max_steps tool calls. Returns new messages produced."""
         working = sanitize_history(messages)
@@ -674,7 +684,7 @@ class LLMClient:
             if steps_used >= max_steps:
                 if on_notice:
                     on_notice(f"已达到最大工具步数 {max_steps}，正在让模型基于已有结果总结…")
-                text, _ = self._request_once(working, None, True, on_text, cancel_event, on_thinking, on_tool_progress)
+                text, _ = self._request_once(working, None, True, on_text, cancel_event, on_thinking, on_tool_progress, context_injector)
                 msg = make_assistant_message(text)
                 new_messages.append(msg)
                 if on_message:
@@ -689,6 +699,7 @@ class LLMClient:
                 cancel_event,
                 on_thinking,
                 on_tool_progress,
+                context_injector,
             )
             assistant_msg = make_assistant_message(text, tool_calls)
             working.append(assistant_msg)

@@ -62,6 +62,22 @@
       </div>
 
       <div class="messages-container hidden" id="messagesContainer"></div>
+    </div>
+
+    <div class="bottom-dock" id="bottomDock">
+      <!-- Todo panel matching reference screenshot -->
+      <div class="todo-panel hidden" id="todoPanel">
+        <div class="todo-header" id="todoHeader">
+          <span class="todo-icon">≡</span>
+          <span id="todoCountText">0 out of 0 tasks completed</span>
+          <button class="todo-collapse-btn" id="btnToggleTodoPanel" title="展开/收起待办列表">⌃</button>
+        </div>
+        <ol class="todo-list" id="todoList"></ol>
+      </div>
+      <div class="goal-banner hidden" id="goalBanner">
+        <span class="goal-tag">goal</span>
+        <span class="goal-banner-text" id="goalBannerText"></span>
+      </div>
 
       <div class="composer-zone" id="composerZone">
         <div class="composer-card" id="composerCard">
@@ -80,6 +96,8 @@
                 <button class="chip-btn" id="chipPermission" title="权限模式：工作区限制 / 无限制">🛡 <span id="permLabel">权限</span> <span class="chev">⌄</span></button>
                 <div class="dropdown-menu hidden" id="menuPermission"></div>
               </div>
+              <button class="chip-btn goal-chip-btn" id="btnGoalMode" title="目标模式：每次请求注入 goal，目标未完成时自动续跑（最多16轮）">🎯 <span>目标</span></button>
+              <button class="chip-btn resume-chip hidden" id="btnResumeTask" title="继续上次中断的任务">↻ <span>继续任务</span></button>
             </div>
             <div class="controls-right">
               <span class="step-indicator hidden" id="stepIndicator">步骤 0/50</span>
