@@ -6,7 +6,7 @@
   <title>LumaTerra</title>
   <link rel="icon" type="image/png" href="/assets/icon.png">
   <link rel="shortcut icon" href="/favicon.ico">
-  <link rel="stylesheet" href="/static/style.css?v=20270102cd">
+  <link rel="stylesheet" href="/static/style.css?v=20270102cf">
   <script>window.__GUI_TOKEN__ = "__GUI_TOKEN__";</script>
 </head>
 <body>
@@ -210,18 +210,24 @@
           <label>Base URL</label>
           <input id="cfgBaseUrl" type="text" placeholder="https://api.deepseek.com 或中转站地址">
           <label>API Key</label>
-          <div class="password-row"><input id="cfgApiKey" type="password" placeholder="留空保持当前 Key"><button type="button" class="icon-btn" id="btnToggleKeyVisibility">👁</button></div>
-          <span></span><span class="muted-small" id="cfgMaskedKey"></span>
-          <label>当前模型</label>
-          <div style="display:flex;gap:6px;align-items:center">
-            <input id="cfgModel" type="text" placeholder="如 deepseek-chat" style="flex:1">
-            <button type="button" class="pill-btn" id="btnCfgFetchModels" title="用上方 URL 和 Key 拉取模型列表">拉取模型</button>
-            <button type="button" class="pill-btn" id="btnCfgAddModel" title="把当前模型加入指定供应商">加入供应商</button>
+          <div>
+            <div class="password-row"><input id="cfgApiKey" type="password" placeholder="留空保持当前 Key"><button type="button" class="icon-btn" id="btnToggleKeyVisibility">👁</button></div>
+            <div class="muted-small" id="cfgMaskedKey" style="margin-top:4px"></div>
           </div>
-          <span></span><div id="cfgFetchedModelsBox" class="cfg-fetched-box hidden"></div>
+          <label>当前模型</label>
+          <div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input id="cfgModel" type="text" placeholder="如 deepseek-chat" style="flex:1;min-width:0">
+              <button type="button" class="pill-btn" id="btnCfgFetchModels" title="用上方 URL 和 Key 拉取模型列表" style="flex:none">拉取模型</button>
+              <button type="button" class="pill-btn" id="btnCfgAddModel" title="把当前模型加入指定供应商" style="flex:none">加入供应商</button>
+            </div>
+            <div id="cfgFetchedModelsBox" class="cfg-fetched-box hidden" style="margin-top:6px"></div>
+          </div>
           <label>Firecrawl Key</label>
-          <input id="cfgFirecrawlKey" type="password" placeholder="留空使用环境变量 FIRECRAWL_API_KEY">
-          <span></span><span class="muted-small" id="cfgMaskedFcKey"></span>
+          <div>
+            <input id="cfgFirecrawlKey" type="password" placeholder="留空使用环境变量 FIRECRAWL_API_KEY" style="width:100%">
+            <div class="muted-small" id="cfgMaskedFcKey" style="margin-top:4px"></div>
+          </div>
           <label>默认思考强度</label>
           <select id="cfgEffort"><option value="default">默认</option><option value="off">关闭思考</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select>
           <label>上下文窗口 (tokens)</label>
@@ -345,6 +351,6 @@
   </div>
 </div>
 
-  <script src="/static/app.js?v=20270102cd"></script>
+  <script src="/static/app.js?v=20270102cf"></script>
 </body>
 </html>
