@@ -221,7 +221,7 @@ def load_config(env_path: Path | None = None, environ: dict[str, str] | None = N
     if theme not in ("light", "dark"):
         theme = "light"
     effort = (get("LLM_EFFORT") or "default").lower()
-    if effort not in ("default", "off", "low", "medium", "high"):
+    if effort not in ("default", "off", "low", "medium", "high", "xhigh", "max"):
         effort = "default"
 
     return AppConfig(

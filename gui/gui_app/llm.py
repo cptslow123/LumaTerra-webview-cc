@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import copy
 import threading
 import time
 from typing import Any, Callable
@@ -441,14 +442,15 @@ class LLMClient:
             self._client.close()
 
     def _headers(self) -> dict[str, str]:
+        key = "".join(str(self.config.api_key or "").split())
         if self.config.provider == "anthropic":
             return {
-                "x-api-key": self.config.api_key,
+                "x-api-key": key,
                 "anthropic-version": "2023-06-01",
                 "content-type": "application/json",
             }
         return {
-            "Authorization": f"Bearer {self.config.api_key}",
+            "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
         }
 
@@ -506,6 +508,18 @@ class LLMClient:
                     if response.status_code >= 400:
                         raw_body = response.read().decode("utf-8", errors="replace")
                         if response.status_code == 400 and self.config.effort != "default" and self._is_effort_unsupported(raw_body):
+                            cur_eff = (self.config.effort or "").lower()
+                            if cur_eff in ("xhigh", "max"):
+                                orig_eff = self.config.effort
+                                self.config.effort = "high"
+                                payload = copy.deepcopy(payload)
+                                self._apply_effort(payload)
+                                with self._client.stream("POST", url, headers=self._headers(), json=payload, timeout=timeout) as high_resp:
+                                    if high_resp.status_code < 400:
+                                        self._last_effort_fallback = "high"
+                                        return self._consume_response(high_resp, stream, on_text, cancel_event, on_thinking, on_tool_progress)
+                                    raw_high = high_resp.read().decode("utf-8", errors="replace")
+                                self.config.effort = orig_eff
                             payload = self._strip_effort(payload)
                             with self._client.stream("POST", url, headers=self._headers(), json=payload, timeout=timeout) as retry_resp:
                                 if retry_resp.status_code >= 400:
@@ -580,7 +594,7 @@ class LLMClient:
             if effort == "off":
                 payload.pop("thinking", None)
             else:
-                budget = {"low": 1024, "medium": 4096, "high": 16384}.get(effort, 4096)
+                budget = {"low": 1024, "medium": 4096, "high": 16384, "xhigh": 32768, "max": 65536}.get(effort, 4096)
                 payload["max_tokens"] = max(int(self.config.max_tokens), budget + 1024)
                 payload["thinking"] = {"type": "enabled", "budget_tokens": budget}
         else:
@@ -676,16 +690,23 @@ class LLMClient:
 
     def fetch_models(self, base_url: str | None = None, api_key: str | None = None, provider: str | None = None) -> list[str]:
         """Fetch available model IDs from /models endpoint, optionally for a different provider config."""
-        base = (base_url or self.config.base_url).rstrip("/")
+        base = (str(base_url or self.config.base_url)).strip().rstrip("/")
+        if not base:
+            raise LLMError("请先填写 Base URL")
         prov = (provider or self.config.provider).lower()
-        key = api_key if api_key is not None else self.config.api_key
+        key = "".join(str(api_key if api_key is not None else self.config.api_key).split())
+        if not key:
+            raise LLMError("未检测到 API Key：请先填入 Key（或先保存当前接口配置）后再拉取模型")
         if prov == "anthropic":
             url = (base[:-3] if base.endswith("/v1") else base) + "/v1/models"
             headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
         else:
             url = (base if base.endswith("/v1") else base + "/v1") + "/models"
             headers = {"Authorization": f"Bearer {key}"}
-        resp = self._client.get(url, headers=headers, timeout=15.0)
+        try:
+            resp = self._client.get(url, headers=headers, timeout=15.0)
+        except httpx.HTTPError as exc:
+            raise LLMError(f"拉取模型网络错误：{type(exc).__name__}: {exc}") from exc
         if resp.status_code >= 400:
             raise LLMError(f"拉取模型列表失败（HTTP {resp.status_code}）：{resp.text[:200]}")
         data = resp.json()

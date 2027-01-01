@@ -651,7 +651,16 @@
   }
 
   function shortModelName(m) { return m && m.length > 24 ? m.slice(0, 24) + "…" : (m || "模型"); }
-  function effortLabel(e) { return ({ default: "默认", off: "关思考", low: "低思考", medium: "中思考", high: "高思考" })[e] || e; }
+  const EFFORT_STEPS = [
+    { key: "off", label: "Off", title: "Off" },
+    { key: "default", label: "Default", title: "Default" },
+    { key: "low", label: "Low", title: "Low" },
+    { key: "medium", label: "Medium", title: "Medium" },
+    { key: "high", label: "High", title: "High" },
+    { key: "xhigh", label: "XHigh", title: "XHigh" },
+    { key: "max", label: "Max", title: "Max" },
+  ];
+  function effortLabel(e) { const s = EFFORT_STEPS.find(x => x.key === e); return s ? s.label : (e || "Default"); }
 
   function contextLimitFor(m) {
     return state.contextWindow || 128000;
@@ -723,6 +732,7 @@
     $("cfgEffort").value = state.effort;
     if ($("cfgContextWindow")) $("cfgContextWindow").value = state.contextWindow;
     if ($("cfgCompactThreshold")) $("cfgCompactThreshold").value = Math.round(state.compactThreshold * 100);
+    if (typeof renderSettingsEffortSlider === "function") renderSettingsEffortSlider();
     $("cfgMaskedKey").textContent = `当前 Key：${st.masked_key || "未设置"}`;
     if ($("cfgMaskedFcKey")) $("cfgMaskedFcKey").textContent = `当前 Firecrawl Key：${st.masked_firecrawl_key || "未设置"}`;
     $("cfgMaxSteps").value = st.max_steps || 50;
@@ -989,9 +999,87 @@
     if (res.ok) { applyPermissionBadge(mode); toast(mode === "unrestricted" ? "已启用零沙箱无限制" : "已启用工作区沙箱规则"); }
   }
 
-  async function setEffort(e) {
+  async function setEffort(e, closeMenu = true) {
     const res = await api("/api/config", "POST", { effort: e, save_env: true });
-    if (res.ok) { state.effort = e; $("effortLabel").textContent = effortLabel(e); closeAllMenus(); }
+    if (res.ok) {
+      state.effort = e;
+      $("effortLabel").textContent = effortLabel(e);
+      if ($("cfgEffort")) $("cfgEffort").value = e;
+      if (closeMenu) closeAllMenus();
+      renderSettingsEffortSlider();
+    }
+  }
+
+  function mountEffortSlider(container, initialVal, subHtml, opts = {}) {
+    let curVal = EFFORT_STEPS.some(s => s.key === initialVal) ? initialVal : "default";
+    container.classList.add("effort-slider-panel");
+    container.innerHTML = `
+      <div class="effort-title">${effortLabel(curVal)}</div>
+      <div class="effort-sub">${subHtml || ""}</div>
+      <div class="effort-track-wrap">
+        <div class="effort-track"><div class="effort-fill"></div></div>
+        <div class="effort-ticks">${EFFORT_STEPS.map(() => "<span></span>").join("")}</div>
+        <div class="effort-thumb"></div>
+      </div>
+      <div class="effort-labels">${EFFORT_STEPS.map(s => `<span data-ef-l="${s.key}">${s.label}</span>`).join("")}</div>`;
+    const wrap = container.querySelector(".effort-track-wrap");
+    const fill = container.querySelector(".effort-fill");
+    const thumb = container.querySelector(".effort-thumb");
+    const title = container.querySelector(".effort-title");
+    const ticks = Array.from(container.querySelectorAll(".effort-ticks span"));
+    const labels = Array.from(container.querySelectorAll("[data-ef-l]"));
+    const pctForIdx = (i) => 4 + (i / (EFFORT_STEPS.length - 1)) * 92;
+    const paint = (val) => {
+      const idx = Math.max(0, EFFORT_STEPS.findIndex(s => s.key === val));
+      const pct = pctForIdx(idx);
+      title.textContent = EFFORT_STEPS[idx].title;
+      thumb.style.left = pct + "%";
+      fill.style.width = Math.max(0, pct - 2.2) + "%";
+      ticks.forEach((t, i) => t.classList.toggle("passed", i <= idx));
+      labels.forEach((l, i) => l.classList.toggle("active", i === idx));
+    };
+    const idxFromEvent = (ev) => {
+      const r = wrap.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+      return Math.round(ratio * (EFFORT_STEPS.length - 1));
+    };
+    paint(curVal);
+    wrap.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      wrap.setPointerCapture(ev.pointerId);
+      let idx = idxFromEvent(ev);
+      curVal = EFFORT_STEPS[idx].key;
+      paint(curVal);
+      const move = (me) => {
+        const mi = idxFromEvent(me);
+        if (mi !== idx) { idx = mi; curVal = EFFORT_STEPS[idx].key; paint(curVal); }
+      };
+      const up = () => {
+        wrap.removeEventListener("pointermove", move);
+        wrap.removeEventListener("pointerup", up);
+        wrap.removeEventListener("pointercancel", up);
+        if (opts.onChange) opts.onChange(curVal);
+      };
+      wrap.addEventListener("pointermove", move);
+      wrap.addEventListener("pointerup", up);
+      wrap.addEventListener("pointercancel", up);
+    });
+    labels.forEach((l, i) => l.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      curVal = EFFORT_STEPS[i].key;
+      paint(curVal);
+      if (opts.onChange) opts.onChange(curVal);
+    }));
+    return { set: (v) => { curVal = v; paint(v); } };
+  }
+
+  function renderSettingsEffortSlider() {
+    const box = $("cfgEffortSlider");
+    if (!box || !box.isConnected) return;
+    const val = ($("cfgEffort") && $("cfgEffort").value) || state.effort || "default";
+    mountEffortSlider(box, val, esc(state.model || "") + " · effort", {
+      onChange: (v) => { if ($("cfgEffort")) $("cfgEffort").value = v; },
+    });
   }
 
   async function toggleWebTools() {
@@ -1009,9 +1097,10 @@
   }
 
   function openEffortMenu(menu) {
-    const opts = [["default", "默认"], ["low", "低（low）"], ["medium", "中（medium）"], ["high", "高（high）"], ["off", "关闭思考（off）"]];
-    menu.innerHTML = opts.map(([k, l]) => `<button class="menu-item ${state.effort === k ? "selected" : ""}" data-ef="${k}"><span>${l}</span></button>`).join("");
-    menu.querySelectorAll("[data-ef]").forEach(b => b.onclick = () => setEffort(b.dataset.ef));
+    menu.classList.add("effort-menu");
+    mountEffortSlider(menu, state.effort, `${esc(shortModelName(state.model))} <span class="chev">›</span>`, {
+      onChange: (v) => { setEffort(v, false); },
+    });
   }
 
   async function openModelMenu(menu) {

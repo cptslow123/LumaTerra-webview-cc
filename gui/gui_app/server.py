@@ -193,7 +193,8 @@ class LocalServer:
                     elif path == "/api/models":
                         try:
                             b_url = str(body.get("base_url") or "").strip() or None
-                            b_key = body.get("api_key")
+                            b_key_raw = body.get("api_key")
+                            b_key = "".join(str(b_key_raw or "").split()) or None
                             b_prov = str(body.get("provider") or "").strip() or None
                             preset_name = str(body.get("preset_name") or "").strip()
                             if preset_name:

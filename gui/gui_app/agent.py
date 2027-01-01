@@ -379,7 +379,7 @@ class AgentRuntime:
                 self.config.model = new_model
             if "effort" in updates:
                 e = str(updates["effort"]).lower()
-                if e not in ("default", "off", "low", "medium", "high"):
+                if e not in ("default", "off", "low", "medium", "high", "xhigh", "max"):
                     raise ValueError("无效思考强度")
                 self.config.effort = e
             if "context_window" in updates and updates["context_window"] is not None:
