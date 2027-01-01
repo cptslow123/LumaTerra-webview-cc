@@ -396,7 +396,7 @@ a { color: var(--accent); }
 .effort-labels span.active { color: var(--accent); font-weight: 600; }
 
 /* Live thinking indicator next to avatar, three-dot bounce */
-.thinking-live-status { display: flex; align-items: center; gap: 3px; padding: 4px 0 6px; font-size: 14px; font-weight: 600; color: var(--text-secondary); letter-spacing: 0.2px; line-height: 1.4; }
+.thinking-live-status { display: flex; align-items: center; gap: 3px; padding: 4px 2px 6px; cursor: pointer; user-select: none; border-radius: 6px; font-size: 14px; font-weight: 600; color: var(--text-secondary); letter-spacing: 0.2px; line-height: 1.4; }
 .thinking-live-status .t-label { color: var(--text-secondary); }
 .thinking-live-status .t-dots { display: inline-flex; gap: 1px; }
 .thinking-live-status .t-dots i { font-style: normal; animation: tDotPulse 1.3s infinite ease-in-out; display: inline-block; font-size: 17px; line-height: 1; }
@@ -406,3 +406,10 @@ a { color: var(--accent); }
 @keyframes tDotPulse { 0%, 75%, 100% { opacity: 0.22; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-2px); } }
 .thinking-box.live { background: transparent; border: none; margin-top: -2px; }
 .thinking-box.live .thinking-scroll { display: block; max-height: 200px; padding: 2px 0 10px 2px; font-family: var(--font-ui); font-size: 12.5px; line-height: 1.6; color: var(--text-muted); border-left: 2px solid var(--border-strong); padding-left: 12px; }
+
+.thinking-live-status:hover { background: var(--bg-soft); }
+.thinking-live-status .t-chev { display: inline-block; font-size: 15px; color: var(--text-muted); transform: rotate(90deg); transition: transform .2s; margin-right: 3px; line-height: 1; }
+.thinking-live-status.collapsed .t-chev { transform: rotate(0deg); }
+.thinking-live-status .t-preview { display: none; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: var(--text-muted); margin-left: 8px; -webkit-mask-image: linear-gradient(to right, #000 80%, transparent 100%); mask-image: linear-gradient(to right, #000 80%, transparent 100%); }
+.thinking-live-status.collapsed .t-preview { display: block; }
+.thinking-box.live.user-collapsed .thinking-scroll { display: none !important; }

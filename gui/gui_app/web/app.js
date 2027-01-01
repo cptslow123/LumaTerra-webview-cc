@@ -200,7 +200,9 @@
     if (!a.statusEl || !document.body.contains(a.statusEl)) {
       a.statusEl = document.createElement("div");
       a.statusEl.className = "thinking-live-status";
-      a.statusEl.innerHTML = '<span class="t-label">thinking</span><span class="t-dots"><i>.</i><i>.</i><i>.</i></span><span class="t-elapsed"></span>';
+      a.statusEl.setAttribute("role", "button");
+      a.statusEl.title = "点击折叠 / 展开思考内容";
+      a.statusEl.innerHTML = '<span class="t-chev">›</span><span class="t-label">thinking</span><span class="t-dots"><i>.</i><i>.</i><i>.</i></span><span class="t-preview"></span><span class="t-elapsed"></span>';
     }
     a.body.appendChild(a.statusEl);
     return a.statusEl;
@@ -265,6 +267,7 @@
     if (thinkingTimer) { clearInterval(thinkingTimer); thinkingTimer = null; }
     if (curThinkingBox) {
       curThinkingBox.classList.add("done"); curThinkingBox.classList.remove("open", "live");
+      curThinkingBox.classList.remove("user-collapsed");
       const hdr = curThinkingBox.querySelector(".thinking-header");
       if (hdr) hdr.style.display = "flex";
       const sp = curThinkingBox.querySelector(".thinking-spinner");
@@ -300,8 +303,29 @@
     if (skipRender) return;
     curThinkingContent += chunk;
     curThinkingTextEl.textContent = curThinkingContent;
-    curThinkingTextEl.scrollTop = curThinkingTextEl.scrollHeight;
+    if (curThinkingBox.classList.contains("user-collapsed")) {
+      const pv = a.statusEl && a.statusEl.querySelector(".t-preview");
+      if (pv) pv.textContent = thinkingFirstLine(curThinkingContent);
+    } else {
+      curThinkingTextEl.scrollTop = curThinkingTextEl.scrollHeight;
+    }
     scrollToBottom();
+  }
+
+  function toggleLiveThinkingCollapse(statusEl) {
+    if (!statusEl) return;
+    const bodyEl = statusEl.parentElement;
+    if (!bodyEl) return;
+    const box = bodyEl.querySelector(".thinking-box.live");
+    const collapsed = !statusEl.classList.contains("collapsed");
+    statusEl.classList.toggle("collapsed", collapsed);
+    statusEl.classList.toggle("has-preview", collapsed);
+    if (box) box.classList.toggle("user-collapsed", collapsed);
+    if (collapsed) {
+      const txt = (box && curThinkingBox === box) ? curThinkingContent : (box && box.querySelector(".thinking-scroll") ? box.querySelector(".thinking-scroll").textContent : "");
+      const pv = statusEl.querySelector(".t-preview");
+      if (pv) pv.textContent = thinkingFirstLine(txt);
+    }
   }
 
   function scheduleProseRender() {
@@ -1620,6 +1644,8 @@
       if (cp) { navigator.clipboard.writeText(cp.dataset.copy).then(() => { cp.innerHTML = CHECK_ICON_SVG; cp.classList.add("copied"); setTimeout(() => { cp.innerHTML = COPY_ICON_SVG; cp.classList.remove("copied"); }, 1200); }); return; }
       const th = e.target.closest(".thinking-header");
       if (th && th.parentElement) th.parentElement.classList.toggle("open");
+      const liveSt = e.target.closest(".thinking-live-status");
+      if (liveSt) toggleLiveThinkingCollapse(liveSt);
     });
 
     document.addEventListener("keydown", (e) => {
