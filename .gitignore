@@ -56,3 +56,14 @@ gui/release/
 gui/dist/
 gui/build/
 gui/src-tauri/target/
+
+
+# LumaTerra Python GUI additions
+.env
+.env.*
+!.env.example
+gui/data/
+gui/icon.ico
+!gui/icon.ico
+!gui/tests/test_*.py
+!gui/start_debug.bat

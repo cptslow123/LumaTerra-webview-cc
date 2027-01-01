@@ -1,9 +1,8 @@
-# Light Harness GUI
+# LumaTerra GUI
 
-这是一个 Tauri 独立窗口 GUI，界面在 Windows WebView2 中运行，不会打开浏览器。
+桌面端 AI Agent（仿 Claude Desktop 交互，原生窗口渲染）。
 
-双击 dev.bat 启动开发窗口。Tauri 会自动启动本地 Python 后端。
-
-双击 build.bat 构建便携版，产物位于 release 文件夹：Light Harness.exe 为桌面窗口，backend.exe 为随程序携带的 Python 后端。
-
-运行时 config.toml 和 chat.db 均位于 Light Harness.exe 同级目录。复制整个 release 文件夹即可迁移模型、Provider、Firecrawl（fc）设置和所有会话；最终用户不需要安装 Python。
+- 启动：`start.bat`（无 cmd 窗口）或 `python -m gui_app`
+- 调试启动：`start_debug.bat`（显示控制台日志）
+- 配置：`.env`（首次参考 `.env.example`），或在界面「设置」中修改模型接口、Key、思考强度与联网开关
+- 数据：会话记录与备份保存在 `gui/data/`（不会上传）
