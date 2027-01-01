@@ -616,7 +616,7 @@
     bar.className = "tool-card";
     bar.innerHTML = `<button class="tool-row" type="button"><span style="color:var(--accent)">✳</span><span class="tool-summary">已完成 ${tools.length} 个工具调用 · 点击展开明细</span><span class="tool-chevron">›</span></button><div class="tool-detail"></div>`;
     const detail = bar.querySelector(".tool-detail");
-    bar.querySelector(".tool-row").onclick = () => { bar.classList.toggle("open"); detail.style.display = bar.classList.contains("open") ? "flex" : "none"; detail.style.flexDirection = "column"; detail.style.gap = "6px"; };
+    bar.querySelector(".tool-row").onclick = () => { bar.classList.toggle("open"); detail.style.display = bar.classList.contains("open") ? "flex" : "none"; };
     tools[0].before(bar);
     tools.forEach(t => detail.appendChild(t));
   }

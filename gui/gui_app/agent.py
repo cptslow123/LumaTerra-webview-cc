@@ -912,7 +912,7 @@ class AgentRuntime:
     def stop(self) -> dict[str, Any]:
         self.cancel_event.set()
         self.tools.kill_all_processes()
-        self.emit("notice", {"text": "正在停止当前任务…（可稍后点击继续任务）"})
+        self.emit("notice", {"text": "正在停止当前任务…"})
         return {"ok": True}
 
     def _compact_messages_sync(self) -> tuple[str, int]:

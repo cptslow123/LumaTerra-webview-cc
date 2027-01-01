@@ -430,4 +430,29 @@ a { color: var(--accent); }
 .approval-card.resolved .tool-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary); }
 .approval-card.deny .tool-name { color: var(--text-muted); }
 
-.thinking-box.done .thinking-header, .thinking-box:not(.live):not(.open) .thinking-header { background: var(--bg-soft); border-radius: 10px; }
+
+
+/* Fix summary tool bar inner cards getting squished */
+.tool-card .tool-detail { flex-direction: column; align-items: stretch; }
+.tool-card .tool-detail > .tool-card { flex: none !important; width: 100% !important; align-self: stretch !important; }
+
+/* Folded thinking looks like live thinking: left vertical bar + first-line preview */
+.thinking-box { background: transparent !important; border: none !important; border-radius: 0 !important; }
+.thinking-box .thinking-header { background: transparent !important; border-radius: 0 !important; padding: 2px 0 2px 12px !important; border-left: 2px solid var(--border-strong); margin-bottom: 2px; font-size: 12px; color: var(--text-muted); font-weight: 400; gap: 6px; }
+.thinking-box .thinking-header:hover { background: transparent !important; color: var(--text-secondary); }
+.thinking-box .thinking-preview { font-size: 12px !important; margin-left: 0 !important; }
+.thinking-box .thinking-scroll { font-family: var(--font-ui) !important; font-size: 12.5px !important; line-height: 1.6 !important; color: var(--text-muted); border-left: 2px solid var(--border-strong); padding: 4px 0 10px 12px !important; margin-left: 0; }
+.thinking-box .thinking-spinner { display: none !important; }
+.thinking-box .thinking-chevron { font-size: 13px; color: var(--text-muted); }
+
+/* Widen effective chat area & composer */
+.messages-container { max-width: 1120px !important; padding: 22px 40px 16px !important; }
+.bottom-dock .composer-zone { max-width: 1080px !important; }
+.todo-panel, .goal-banner { max-width: 1040px !important; }
+.user-bubble-wrap { max-width: 78%; }
+
+/* Make effective content width fill the widened container */
+.messages-container { max-width: 1078px !important; width: 100% !important; padding-left: 20px !important; padding-right: 20px !important; box-sizing: border-box; }
+.msg-block, .assistant-body, .prose { width: 100% !important; max-width: 100% !important; }
+.bottom-dock .composer-zone { max-width: 1000px !important; width: 100% !important; box-sizing: border-box; }
+.bottom-dock { padding-left: 20px !important; padding-right: 20px !important; }
