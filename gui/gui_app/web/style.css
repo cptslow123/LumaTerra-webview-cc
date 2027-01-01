@@ -448,7 +448,7 @@ a { color: var(--accent); }
 /* Widen effective chat area & composer */
 .messages-container { max-width: 1120px !important; padding: 22px 40px 16px !important; }
 .bottom-dock .composer-zone { max-width: 1080px !important; }
-.todo-panel, .goal-banner { max-width: 1040px !important; }
+.todo-panel, .goal-banner { max-width: 850px !important; }
 .user-bubble-wrap { max-width: 78%; }
 
 /* Make effective content width fill the widened container */
@@ -464,3 +464,11 @@ a { color: var(--accent); }
 .prov-model-cw { width: 110px; flex: none; height: 30px; border: 1px solid var(--border); background: var(--bg-card); border-radius: 7px; padding: 0 8px; font-size: 12px; outline: none; font-family: var(--font-mono); }
 .prov-model-cw:focus { border-color: var(--accent); }
 .prov-model-del { font-size: 16px; line-height: 1; }
+
+/* Align todo panel & goal banner flush with composer card */
+.todo-panel, .goal-banner { width: 100% !important; max-width: 850px !important; box-sizing: border-box; }
+.todo-list li { min-width: 0; }
+.todo-list li span, .todo-list li input { min-width: 0; }
+
+.todo-panel { border: 1px solid var(--border) !important; border-radius: 14px !important; margin-bottom: 8px !important; box-shadow: var(--shadow-card); }
+.todo-text-input { min-width: 0 !important; width: 100%; }

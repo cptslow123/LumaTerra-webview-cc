@@ -188,6 +188,7 @@
     const chips = $("suggestionChips");
     if (isChat) {
       if (card.parentElement !== dockSlot) dockSlot.insertBefore(card, dockSlot.firstChild);
+      $("promptInput").placeholder = "给 Agent 下达任务…（Enter 发送，Shift+Enter 换行）";
       $("welcomeBlock").classList.add("hidden");
       $("chatScroll").classList.remove("hidden");
       $("topHeader").classList.remove("hidden");
@@ -197,6 +198,7 @@
     } else {
       if (card.parentElement !== welcomeSlot) welcomeSlot.insertBefore(card, chips || null);
       if (chips && chips.parentElement !== welcomeSlot) welcomeSlot.appendChild(chips);
+      $("promptInput").placeholder = pickRandomGreeting(state.user_name || "");
       $("welcomeBlock").classList.remove("hidden");
       $("chatScroll").classList.add("hidden");
       $("topHeader").classList.add("hidden");
