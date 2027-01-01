@@ -383,14 +383,26 @@ a { color: var(--accent); }
 .effort-sub { text-align: center; font-size: 11.5px; color: var(--text-muted); margin-bottom: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .effort-sub .chev { font-size: 11px; margin-left: 3px; }
 .effort-track-wrap { position: relative; height: 24px; display: flex; align-items: center; cursor: pointer; touch-action: none; margin: 0 4px; }
-.effort-track { position: relative; width: 100%; height: 12px; background: #E4E1DA; border-radius: 4px; overflow: visible; }
+.effort-track { position: relative; width: 100%; height: 20px; background: #E4E1DA; border-radius: 6px; overflow: visible; }
 [data-theme="dark"] .effort-track { background: #45433C; }
 .effort-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); border-radius: 4px; }
 .effort-ticks { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
 .effort-ticks span { width: 5px; height: 5px; border-radius: 50%; background: rgba(0,0,0,0.16); margin: 0 5px; }
 .effort-ticks span.passed { background: rgba(255,255,255,0.55); }
-.effort-thumb { position: absolute; top: 50%; width: 22px; height: 22px; background: #fff; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 1px 5px rgba(0,0,0,0.22); pointer-events: none; transition: box-shadow .15s; z-index: 2; }
+.effort-thumb { position: absolute; top: 50%; width: 28px; height: 28px; background: #fff; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 1px 5px rgba(0,0,0,0.22); pointer-events: none; transition: box-shadow .15s; z-index: 2; }
 .effort-track-wrap:active .effort-thumb { box-shadow: 0 0 0 5px var(--accent-soft), 0 1px 5px rgba(0,0,0,0.22); }
 .effort-labels { display: flex; justify-content: space-between; margin: 7px -2px 0; font-size: 9.5px; color: var(--text-muted); padding: 0 1px; }
 .effort-labels span { flex: 1; text-align: center; }
 .effort-labels span.active { color: var(--accent); font-weight: 600; }
+
+/* Live thinking indicator next to avatar, three-dot bounce */
+.thinking-live-status { display: flex; align-items: center; gap: 3px; padding: 4px 0 6px; font-size: 14px; font-weight: 600; color: var(--text-secondary); letter-spacing: 0.2px; line-height: 1.4; }
+.thinking-live-status .t-label { color: var(--text-secondary); }
+.thinking-live-status .t-dots { display: inline-flex; gap: 1px; }
+.thinking-live-status .t-dots i { font-style: normal; animation: tDotPulse 1.3s infinite ease-in-out; display: inline-block; font-size: 17px; line-height: 1; }
+.thinking-live-status .t-dots i:nth-child(2) { animation-delay: 0.22s; }
+.thinking-live-status .t-dots i:nth-child(3) { animation-delay: 0.44s; }
+.thinking-live-status .t-elapsed { margin-left: 7px; font-size: 11.5px; font-weight: 400; color: var(--text-muted); }
+@keyframes tDotPulse { 0%, 75%, 100% { opacity: 0.22; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-2px); } }
+.thinking-box.live { background: transparent; border: none; margin-top: -2px; }
+.thinking-box.live .thinking-scroll { display: block; max-height: 200px; padding: 2px 0 10px 2px; font-family: var(--font-ui); font-size: 12.5px; line-height: 1.6; color: var(--text-muted); border-left: 2px solid var(--border-strong); padding-left: 12px; }

@@ -187,10 +187,52 @@
   function cleanupEmptyAssistantBlocks() {
     document.querySelectorAll("#messagesContainer .msg-assistant").forEach(b => {
       const body = b.querySelector(".assistant-body");
-      if (!body || !body.textContent.trim() && !body.children.length) {
+      if (!body) return;
+      const clone = body.cloneNode(true);
+      clone.querySelectorAll(".thinking-live-status, .copy-msg-btn-ai").forEach(el => el.remove());
+      if (!clone.textContent.trim() && !clone.querySelector("img, pre, .tool-card, .approval-card")) {
         if (b !== (curAssistant && curAssistant.el)) b.remove();
       }
     });
+  }
+
+  function ensureLiveStatus(a) {
+    if (!a.statusEl || !document.body.contains(a.statusEl)) {
+      a.statusEl = document.createElement("div");
+      a.statusEl.className = "thinking-live-status";
+      a.statusEl.innerHTML = '<span class="t-label">thinking</span><span class="t-dots"><i>.</i><i>.</i><i>.</i></span><span class="t-elapsed"></span>';
+    }
+    a.body.appendChild(a.statusEl);
+    return a.statusEl;
+  }
+
+  function showLiveStatus() {
+    if (!state.running) return;
+    const a = ensureAssistantBlock();
+    const st = ensureLiveStatus(a);
+    st.classList.remove("hidden");
+    st.style.display = "flex";
+    if (!a.liveStartTs) {
+      a.liveStartTs = Date.now();
+      if (a.liveTimer) clearInterval(a.liveTimer);
+      a.liveTimer = setInterval(() => {
+        if (a.statusEl && a.statusEl.style.display !== "none") {
+          const sec = ((Date.now() - a.liveStartTs) / 1000).toFixed(1);
+          const el = a.statusEl.querySelector(".t-elapsed");
+          if (el) el.textContent = `${sec}s`;
+        } else if (a.liveTimer) {
+          clearInterval(a.liveTimer); a.liveTimer = null;
+        }
+      }, 150);
+    }
+    scrollToBottom();
+  }
+
+  function hideLiveStatus(a = curAssistant || activeTurnAssistant) {
+    if (!a) return;
+    if (a.statusEl) { a.statusEl.classList.add("hidden"); a.statusEl.style.display = "none"; }
+    if (a.liveTimer) { clearInterval(a.liveTimer); a.liveTimer = null; }
+    a.liveStartTs = 0;
   }
 
   function ensureAssistantBlock() {
@@ -222,38 +264,43 @@
   function finalizeThinking() {
     if (thinkingTimer) { clearInterval(thinkingTimer); thinkingTimer = null; }
     if (curThinkingBox) {
-      curThinkingBox.classList.add("done"); curThinkingBox.classList.remove("open");
+      curThinkingBox.classList.add("done"); curThinkingBox.classList.remove("open", "live");
+      const hdr = curThinkingBox.querySelector(".thinking-header");
+      if (hdr) hdr.style.display = "flex";
+      const sp = curThinkingBox.querySelector(".thinking-spinner");
+      if (sp) sp.style.display = "none";
       const label = curThinkingBox.querySelector(".thinking-title");
       if (label) label.textContent = "思考";
+      const prev = curThinkingBox.querySelector(".thinking-preview");
+      if (prev) prev.style.display = "";
+      const chev = curThinkingBox.querySelector(".thinking-chevron");
+      if (chev) chev.style.display = "";
       updateThinkingPreview(curThinkingBox, curThinkingContent);
     }
     curThinkingBox = null; curThinkingTextEl = null; curThinkingContent = "";
+    hideLiveStatus();
   }
 
   function appendThinkingChunk(chunk, skipRender = false) {
     const a = ensureAssistantBlock();
+    if (!skipRender) showLiveStatus();
     if (!curThinkingBox) {
       curThinkingBox = document.createElement("div");
-      curThinkingBox.className = "thinking-box open";
+      curThinkingBox.className = "thinking-box open live";
       curThinkingBox.innerHTML = '<button class="thinking-header" type="button"><span class="thinking-spinner"></span><span class="thinking-title">正在思考…</span><span class="thinking-preview"></span><span class="thinking-chevron">›</span></button><div class="thinking-scroll"></div>';
-      a.body.appendChild(curThinkingBox);
+      const st = ensureLiveStatus(a);
+      a.body.insertBefore(curThinkingBox, st.nextSibling);
+      if (!skipRender) {
+        // While thinking: live status line on top, streaming thinking content directly on next line
+        curThinkingBox.querySelector(".thinking-header").style.display = "none";
+      }
       curThinkingTextEl = curThinkingBox.querySelector(".thinking-scroll");
       curThinkingContent = "";
-      curThinkingStartTs = Date.now();
-      if (thinkingTimer) clearInterval(thinkingTimer);
-      thinkingTimer = setInterval(() => {
-        if (curThinkingBox) {
-          const s = ((Date.now() - curThinkingStartTs) / 1000).toFixed(1);
-          const label = curThinkingBox.querySelector(".thinking-title");
-          if (label) label.textContent = `思考中 ${s}s`;
-        }
-      }, 150);
     }
     if (skipRender) return;
     curThinkingContent += chunk;
     curThinkingTextEl.textContent = curThinkingContent;
     curThinkingTextEl.scrollTop = curThinkingTextEl.scrollHeight;
-    updateThinkingPreview(curThinkingBox, curThinkingContent);
     scrollToBottom();
   }
 
@@ -270,8 +317,9 @@
   }
 
   function appendTextChunk(chunk, skipMarkdown = false) {
-    const a = ensureAssistantBlock();
     if (curThinkingBox && curThinkingContent.length > 0) finalizeThinking();
+    const a = ensureAssistantBlock();
+    hideLiveStatus(a);
     if (!curProseEl) { curProseEl = document.createElement("div"); curProseEl.className = "prose"; a.body.appendChild(curProseEl); curProseText = ""; }
     curProseText += chunk;
     if (!skipMarkdown) scheduleProseRender();
@@ -296,6 +344,12 @@
 
   function finalizeProse() {
     finalizeThinking();
+    document.querySelectorAll("#messagesContainer .thinking-box.live").forEach(box => {
+      box.classList.remove("open", "live"); box.classList.add("done");
+      const hdr = box.querySelector(".thinking-header"); if (hdr) hdr.style.display = "flex";
+      const lbl = box.querySelector(".thinking-title"); if (lbl) lbl.textContent = "思考";
+      const sp = box.querySelector(".thinking-spinner"); if (sp) sp.style.display = "none";
+    });
     if (curProseEl && curProseText.trim()) {
       curProseEl.innerHTML = renderMarkdown(curProseText, false);
       bindCopyButtons(curProseEl);
@@ -554,6 +608,8 @@
         finalizeProse();
         state.running = true;
         appendUserBlock(data.text, data.attachments || []);
+        ensureAssistantBlock();
+        showLiveStatus();
         $("sessionTitleLabel").textContent = data.text ? data.text.slice(0, 28) : "图片对话";
         $("btnResumeTask").classList.add("hidden");
         break;
@@ -565,8 +621,8 @@
         break;
       case "thinking": appendThinkingChunk(data.chunk || ""); break;
       case "text": appendTextChunk(data.chunk || ""); break;
-      case "tool_progress": onToolProgress(data); break;
-      case "tool_start": onToolStart(data); break;
+      case "tool_progress": onToolProgress(data); showLiveStatus(); break;
+      case "tool_start": onToolStart(data); showLiveStatus(); break;
       case "tool_end":
         onToolEnd(data);
         if (data.ui && data.ui.kind === "todo") renderTodoPanel({ todos: data.ui.todos, done: data.ui.done, total: data.ui.total, goal: currentPlanCache.goal });
@@ -603,6 +659,7 @@
         break;
       case "done":
         finalizeProse(); wrapTurnToolsIntoSummary(); state.running = false;
+        hideLiveStatus();
         curAssistant = null; activeTurnAssistant = null;
         if (data.title) { $("sessionTitleLabel").textContent = data.title; state.session_title = data.title; }
         if (data.modified_files) { state.modifiedFiles = data.modified_files; refreshDiffPanel(); }
@@ -611,7 +668,7 @@
         refreshSessionsList();
         break;
       case "error":
-        state.running = false; appendErrorBanner(data.message || "发生错误");
+        state.running = false; hideLiveStatus(); appendErrorBanner(data.message || "发生错误");
         curAssistant = null; activeTurnAssistant = null;
         $("btnResumeTask").classList.remove("hidden");
         break;
@@ -964,6 +1021,7 @@
           updateThinkingPreview(curThinkingBox, it.thinking);
           curThinkingBox = null; curThinkingTextEl = null; curThinkingContent = "";
         }
+        hideLiveStatus(curAssistant);
         if (hasText) { appendTextChunk(it.text, true); finalizeProse(); }
       } else if (it.type === "tool") {
         ensureAssistantBlock().body.appendChild(createToolCard({ id: it.id, name: it.name, args: it.args, summary: it.summary, status: it.status || "ok", ui: it.ui, resultPreview: "" }));
@@ -1019,16 +1077,15 @@
       <div class="effort-track-wrap">
         <div class="effort-track"><div class="effort-fill"></div></div>
         <div class="effort-ticks">${EFFORT_STEPS.map(() => "<span></span>").join("")}</div>
-        <div class="effort-thumb"></div>
-      </div>
-      <div class="effort-labels">${EFFORT_STEPS.map(s => `<span data-ef-l="${s.key}">${s.label}</span>`).join("")}</div>`;
+      <div class="effort-thumb"></div>
+      </div>`;
     const wrap = container.querySelector(".effort-track-wrap");
     const fill = container.querySelector(".effort-fill");
     const thumb = container.querySelector(".effort-thumb");
     const title = container.querySelector(".effort-title");
     const ticks = Array.from(container.querySelectorAll(".effort-ticks span"));
-    const labels = Array.from(container.querySelectorAll("[data-ef-l]"));
-    const pctForIdx = (i) => 4 + (i / (EFFORT_STEPS.length - 1)) * 92;
+    const labels = [];
+    const pctForIdx = (i) => 2.2 + (i / (EFFORT_STEPS.length - 1)) * 95.6;
     const paint = (val) => {
       const idx = Math.max(0, EFFORT_STEPS.findIndex(s => s.key === val));
       const pct = pctForIdx(idx);
@@ -1036,7 +1093,6 @@
       thumb.style.left = pct + "%";
       fill.style.width = Math.max(0, pct - 2.2) + "%";
       ticks.forEach((t, i) => t.classList.toggle("passed", i <= idx));
-      labels.forEach((l, i) => l.classList.toggle("active", i === idx));
     };
     const idxFromEvent = (ev) => {
       const r = wrap.getBoundingClientRect();
