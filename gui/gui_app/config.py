@@ -117,6 +117,7 @@ class AppConfig:
     max_steps: int = 50
     command_timeout: int = 120
     theme: str = "light"
+    user_name: str = ""
     pwsh_path: str = ""
     firecrawl_api_key: str = ""
     firecrawl_base_url: str = "https://api.firecrawl.dev"
@@ -150,6 +151,7 @@ class AppConfig:
             "LLM_EFFORT": self.effort,
             "LLM_ENABLE_TOOLS": "1" if self.enable_tools else "0",
             "GUI_THEME": self.theme,
+            "USER_NAME": self.user_name,
         }
         if self.pwsh_path:
             mapping["PWSH_PATH"] = self.pwsh_path
@@ -234,6 +236,7 @@ def load_config(env_path: Path | None = None, environ: dict[str, str] | None = N
         max_steps=max(5, min(_int("MAX_STEPS", 50), 100)),
         command_timeout=max(5, min(_int("COMMAND_TIMEOUT", 120), 600)),
         theme=theme,
+        user_name=get("USER_NAME") or "",
         pwsh_path=get("PWSH_PATH") or "",
         firecrawl_api_key=get("FIRECRAWL_API_KEY") or "",
         firecrawl_base_url=(get("FIRECRAWL_BASE_URL") or "https://api.firecrawl.dev").rstrip("/"),

@@ -1,7 +1,14 @@
 (() => {
   "use strict";
   const TOKEN = window.__GUI_TOKEN__;
-  const $ = (id) => document.getElementById(id);
+  const _els = new Map();
+  const $ = (id) => {
+    const el = document.getElementById(id);
+    if (el) return el;
+    // Return a detached dummy element for legacy/removed IDs so missing elements never crash init
+    if (!_els.has(id)) _els.set(id, document.createElement("div"));
+    return _els.get(id);
+  };
   const state = {
     seq: 0, running: false, goalMode: false, canResume: false, permissionMode: "workspace", enableTools: true,
     workspaceRoot: "", currentSessionId: "", sessionKind: "workspace", model: "", provider: "openai", base_url: "",
@@ -152,10 +159,13 @@
       if ($("welcomeFloatingBar")) $("welcomeFloatingBar").classList.add("hidden");
     } else {
       if (card.parentElement !== welcomeSlot) welcomeSlot.appendChild(card);
+      const chips = $("suggestionChips");
+      if (chips && chips.parentElement !== welcomeSlot) welcomeSlot.appendChild(chips);
       $("welcomeBlock").classList.remove("hidden");
       $("chatScroll").classList.add("hidden");
       $("topHeader").classList.add("hidden");
       $("suggestionChips").classList.remove("hidden");
+      refreshGreeting();
       $("composerFootnote").classList.add("hidden");
       if ($("welcomeFloatingBar")) $("welcomeFloatingBar").classList.toggle("hidden", $("sidebar").classList.contains("collapsed"));
     }
@@ -505,6 +515,22 @@
     } catch (e) {} finally { pollBusy = false; }
   }
 
+
+  function updateRetryBadge(attempt, maxA, delay, rawMsg) {
+    let badge = $("retryStatusBadge");
+    if (!badge) {
+      badge = document.createElement("div");
+      badge.id = "retryStatusBadge";
+      badge.style.cssText = "font-size:11.5px;color:var(--warning);background:var(--accent-soft);padding:4px 10px;border-radius:8px;margin-bottom:6px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+      const dock = $("bottomDock");
+      if (dock) dock.insertBefore(badge, dock.firstChild);
+    }
+    badge.textContent = `请求重试中 (第 ${attempt}/${maxA} 次)：${rawMsg || ""}`;
+    badge.title = rawMsg || "";
+    clearTimeout(badge._t);
+    badge._t = setTimeout(() => { if (badge.parentNode) badge.remove(); }, (delay + 4) * 1000);
+  }
+
   function updateRunningUi(res) {
     const btn = $("btnSend"), r = !!res.running;
     if (r) {
@@ -546,6 +572,9 @@
       case "approval_required": renderApprovalCard(data); break;
       case "approval_resolved": onApprovalResolved(data); break;
       case "notice": appendNotice(data.text || ""); break;
+      case "retrying":
+        updateRetryBadge(data.attempt, data.max, data.delay, data.reason);
+        break;
       case "continuation_marker": addContinuationLine("已继续任务"); break;
       case "goal_loop_round": addContinuationLine("已继续目标"); break;
       case "resume_start":
@@ -588,6 +617,36 @@
     }
   }
 
+
+  function pickRandomGreeting(name) {
+    const n = (name || "").trim();
+    const hour = new Date().getHours();
+    const pool = [
+      "How can I help you today?",
+      "What can I help you with today?",
+    ];
+    if (hour >= 5 && hour < 12) {
+      pool.push("Good morning");
+      if (n) pool.push(`Good morning, ${n}`);
+    } else if (hour >= 12 && hour < 18) {
+      pool.push("Good afternoon");
+      if (n) pool.push(`Good afternoon, ${n}`);
+    } else {
+      pool.push("Good evening");
+      if (n) pool.push(`Good evening, ${n}`);
+    }
+    if (n) pool.push(`${n} returns!`);
+    pool.push("Coffee and Claude time?");
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function refreshGreeting() {
+    const g = pickRandomGreeting(state.user_name || "");
+    const el = $("heroGreetingTitle");
+    if (el) el.textContent = g;
+    $("promptInput").placeholder = g;
+  }
+
   function shortModelName(m) { return m && m.length > 24 ? m.slice(0, 24) + "…" : (m || "模型"); }
   function effortLabel(e) { return ({ default: "默认", off: "关思考", low: "低思考", medium: "中思考", high: "高思考" })[e] || e; }
 
@@ -626,6 +685,7 @@
     state.maxSteps = st.max_steps || 50; state.theme = st.theme || "light";
     state.session_title = st.session_title || "New chat";
     state.goalMode = !!st.goal_mode;
+    state.user_name = st.user_name || "";
     recentWorkspaces = st.recent_workspaces || []; knownProjects = st.known_projects || [];
     if (nextSeq !== undefined && nextSeq !== null) state.seq = Math.max(state.seq, nextSeq);
 
@@ -633,13 +693,14 @@
     $("modelLabel").textContent = shortModelName(st.model);
     $("effortLabel").textContent = effortLabel(state.effort);
     $("sessionTitleLabel").textContent = state.session_title;
+    if ($("heroGreetingTitle") && $("welcomeBlock").style.display !== "none") refreshGreeting();
     applyWebBadge(state.enableTools);
     applyPermissionBadge(state.permissionMode);
     $("btnGoalMode").classList.toggle("active", state.goalMode);
     $("btnResumeTask").classList.toggle("hidden", !st.can_resume || state.running);
 
     const isGlobal = state.sessionKind === "chat";
-    $("wsLabel").textContent = isGlobal ? "自由对话" : (state.workspaceRoot ? state.workspaceRoot.split(/[\\/]/).filter(Boolean).pop() : "工作区");
+    $("wsLabel").textContent = isGlobal ? "Chats" : (state.workspaceRoot ? state.workspaceRoot.split(/[\\/]/).filter(Boolean).pop() : "工作区");
     $("chipWorkspace").title = isGlobal ? "自由对话（不隶属于工作区）" : `工作区：${state.workspaceRoot}`;
     $("globalChatBadge").classList.toggle("hidden", !isGlobal);
 
@@ -736,7 +797,7 @@
     item.className = "session-item" + (isCur ? " current" : "");
     item.dataset.sid = s.session_id;
     const runningClass = (isCur && state.running) ? "running" : "";
-    item.innerHTML = `<span class="session-dot ${runningClass}"></span><span class="session-item-title" title="${esc(s.title)}">${esc(s.title || "New chat")}</span><button class="sess-act-btn btn-rename" data-act="rename" title="重命名会话">✎</button><button class="sess-act-btn btn-delete" data-act="delete" title="删除会话">🗑</button>`;
+    item.innerHTML = `<span class="session-dot ${runningClass}"></span><span class="session-item-title" title="${esc(s.title)}">${esc(s.title || "New chat")}</span><button class="sess-act-btn btn-rename" data-act="rename" title="重命名会话">✎</button><button class="sess-act-btn btn-delete" data-act="delete" title="删除会话">×</button>`;
 
     item.querySelector('[data-act="rename"]').addEventListener("click", async (e) => {
       e.stopPropagation(); e.preventDefault();
@@ -793,7 +854,7 @@
     }
 
     const chatSessions = list.filter(s => s.kind === "chat");
-    if (!chatSessions.length) chatBox.innerHTML = '<div class="empty-sub">暂无自由对话</div>';
+    if (!chatSessions.length) chatBox.innerHTML = '<div class="empty-sub">暂无对话</div>';
     else chatSessions.forEach(s => chatBox.appendChild(createSessionRow(s)));
   }
 
@@ -850,6 +911,7 @@
     state.currentSessionId = res.state.session_id;
     state.session_title = (res.meta && res.meta.title) || res.state.session_title || "会话";
     $("sessionTitleLabel").textContent = state.session_title;
+    if ($("heroGreetingTitle") && $("welcomeBlock").style.display !== "none") refreshGreeting();
     renderHistoryItems(res.ui_items || []);
     const cur = await api("/api/state");
     if (cur.ok && cur.next_seq) state.seq = Math.max(state.seq, cur.next_seq);
@@ -927,8 +989,8 @@
   }
 
   function openWorkspaceMenu(menu) {
-    let html = `<div class="menu-section-label">当前会话类型</div><div style="padding:4px 10px 8px;font-size:12.5px">${state.sessionKind === "chat" ? "自由对话（全局，不属任何工作区）" : "工作区：" + esc(state.workspaceRoot)}</div>`;
-    html += `<div class="menu-divider"></div><button class="menu-item" data-new-free="1">◌ 新建自由对话（全局无沙箱）</button><button class="menu-item" data-new-ws="1">📁 新建/选择工作区会话</button>`;
+    let html = `<div class="menu-section-label">当前会话类型</div><div style="padding:4px 10px 8px;font-size:12.5px">${state.sessionKind === "chat" ? "全局对话（无沙箱）" : "工作区：" + esc(state.workspaceRoot)}</div>`;
+    html += `<div class="menu-divider"></div><button class="menu-item" data-new-free="1">◌ 新建全局对话</button><button class="menu-item" data-new-ws="1">📁 新建/选择工作区会话</button>`;
     menu.innerHTML = html;
     menu.querySelector("[data-new-free]").onclick = () => { closeAllMenus(); newSessionOfKind("chat"); };
     menu.querySelector("[data-new-ws]").onclick = () => { closeAllMenus(); promptNewWorkspaceSession(); };
@@ -1232,13 +1294,96 @@
     });
   }
 
+
+  let obNameCache = "";
+  async function runOnboardingIfNeeded() {
+    // First launch: user_name is empty AND .env has no explicit USER_NAME saved
+    const needOb = !state.user_name;
+    if (!needOb) return false;
+    const ob = $("onboardingOverlay");
+    ob.classList.remove("hidden");
+    obNameCache = "";
+    // Step 1: name
+    await new Promise((resolve) => {
+      const inp = $("obNameInput");
+      $("obStep1").classList.remove("hidden"); $("obStep2").classList.add("hidden");
+      setTimeout(() => inp.focus(), 80);
+      const go = () => {
+        obNameCache = inp.value.trim();
+        inp.onkeydown = null;
+        $("obStep1Next").onclick = null;
+        resolve();
+      };
+      $("obStep1Next").onclick = go;
+      inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+    });
+
+    // Step 2: URL / Key / Fetch models
+    await new Promise((resolve) => {
+      $("obStep1").classList.add("hidden"); $("obStep2").classList.remove("hidden");
+      $("obBaseUrl").value = state.base_url || "https://api.deepseek.com";
+      $("obApiKey").value = "";
+      $("obProvider").value = state.provider || "openai";
+      const statusBox = $("obStatusBox");
+      const showStatus = (msg) => { statusBox.classList.remove("hidden"); statusBox.textContent = msg; };
+
+      const fetchModels = async () => {
+        // Apply URL/key/model temporarily (in memory + save_env true at end; for fetching we call /api/config save_env:false then /api/models)
+        await api("/api/config", "POST", { base_url: $("obBaseUrl").value.trim(), api_key: $("obApiKey").value.trim(), provider: $("obProvider").value, save_env: false });
+        showStatus("正在拉取模型列表…");
+        const r = await api("/api/models", "POST", {});
+        const sel = $("obModelSelect");
+        if (r.ok && r.models && r.models.length) {
+          sel.innerHTML = r.models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+          showStatus(`成功拉取 ${r.models.length} 个可用模型，请选择或手动输入模型名`);
+        } else {
+          sel.innerHTML = '<option value="">未拉取到列表（请手动在下方填写模型名）</option>';
+          showStatus("拉取失败：" + (r.error || "请检查地址与 Key") + "，可直接在下方手动填写模型名");
+        }
+      };
+      $("obFetchModelsBtn").onclick = fetchModels;
+
+      // Auto try fetch once if base_url present
+      fetchModels();
+
+      $("obStep2Back").onclick = () => {
+        $("obStep1").classList.remove("hidden"); $("obStep2").classList.add("hidden");
+      };
+      $("obStep2Finish").onclick = async () => {
+        const chosenModel = $("obModelManual").value.trim() || $("obModelSelect").value || "deepseek-chat";
+        const r = await api("/api/config", "POST", {
+          user_name: obNameCache || "朋友",
+          provider: $("obProvider").value,
+          base_url: $("obBaseUrl").value.trim(),
+          api_key: $("obApiKey").value.trim(),
+          model: chosenModel,
+          save_env: true,
+        });
+        if (r.ok) {
+          applyState(r.state);
+          ob.classList.add("hidden");
+          setChatMode(false);
+          refreshGreeting();
+          toast(`欢迎回来${obNameCache ? "，" + obNameCache : ""}！`);
+          resolve();
+        }
+      };
+    });
+    return true;
+  }
+
   async function init() {
     bindEvents();
     setChatMode(false);
     updateContextRing(0, 0);
     const res = await api("/api/state");
+    if (res.ok) applyState(res.state, res.next_seq);
+    const didOnboard = await runOnboardingIfNeeded();
+    if (didOnboard) {
+      setInterval(pollEvents, 180);
+      return;
+    }
     if (res.ok) {
-      applyState(res.state, res.next_seq);
       if (!res.state.running) {
         const sorted = (res.state.sessions || []).slice().sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
         for (const s of sorted) {

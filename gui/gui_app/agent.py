@@ -200,6 +200,7 @@ class AgentRuntime:
         self.config = config
         self.store = SessionStore(config.data_dir)
         self.llm = LLMClient(config, http_client=http_client)
+        self.llm.on_retry = lambda attempt, max_a, delay, reason: self.emit("retrying", {"attempt": attempt, "max": max_a, "delay": delay, "reason": reason})
         self.lock = threading.RLock()
         self.events: list[dict[str, Any]] = []
         self.next_seq = 1
@@ -333,6 +334,7 @@ class AgentRuntime:
                 "session_count": len(self.messages),
                 "context_stats": self.context_stats(),
                 "goal_mode": self.goal_mode,
+                "user_name": self.config.user_name,
                 "can_resume": self.can_resume and not self.running,
                 "plan": self.tools.plan_ui_snapshot(),
                 "running": self.running or self.compacting,
@@ -363,6 +365,8 @@ class AgentRuntime:
                 if e not in ("default", "off", "low", "medium", "high"):
                     raise ValueError("无效思考强度")
                 self.config.effort = e
+            if "user_name" in updates:
+                self.config.user_name = str(updates["user_name"]).strip()
             if "goal_mode" in updates:
                 self.goal_mode = bool(updates["goal_mode"])
             if "goal_text" in updates:

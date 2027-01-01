@@ -6,7 +6,7 @@
   <title>LumaTerra</title>
   <link rel="icon" type="image/png" href="/assets/icon.png">
   <link rel="shortcut icon" href="/favicon.ico">
-  <link rel="stylesheet" href="/static/style.css?v=20270102b">
+  <link rel="stylesheet" href="/static/style.css?v=20270102cb">
   <script>window.__GUI_TOKEN__ = "__GUI_TOKEN__";</script>
 </head>
 <body>
@@ -18,8 +18,7 @@
         <button class="icon-btn" id="btnCollapseSidebar" title="收起侧边栏">⊟</button>
       </div>
       <nav class="nav-list">
-        <button class="nav-item" id="navNewGlobalChat"><span class="nav-icon">＋</span><span>自由对话 (Chats)</span><kbd>Ctrl N</kbd></button>
-        <button class="nav-item" id="navChatsList" title="查看所有自由对话"><span class="nav-icon">◌</span><span>Chats</span><span class="nav-tag">全局</span></button>
+        <button class="nav-item" id="navNewGlobalChat" title="开启新对话"><span class="nav-icon">＋</span><span>New chat</span><kbd>Ctrl N</kbd></button>
         <button class="nav-item" id="navWebSearch"><span class="nav-icon">◎</span><span>联网搜索</span><span class="mini-switch" id="webSwitchNav"></span></button>
       </nav>
 
@@ -35,8 +34,8 @@
         <button class="new-ws-session-btn" id="btnNewWorkspaceSession" title="选择已有工作区或输入路径创建工作区会话">＋ 新建工作区会话</button>
 
         <div class="section-caption chats-caption">
-          <span>自由对话（Chats）</span>
-          <button class="caption-add-btn" id="btnNewFreeChat2" title="新建全局无沙箱自由对话">＋</button>
+          <span>Chats</span>
+          <button class="caption-add-btn" id="btnNewFreeChat2" title="新建无沙箱对话">＋</button>
         </div>
         <div id="chatGroups"></div>
       </div>
@@ -70,7 +69,7 @@
       <div class="welcome-block" id="welcomeBlock">
         <div class="hero-title-row">
           <img src="/assets/icon.png" alt="" class="hero-star-img">
-          <h1 class="hero-title">Welcome</h1>
+          <h1 class="hero-title" id="heroGreetingTitle">Welcome</h1>
         </div>
         <div class="composer-zone welcome-composer" id="welcomeComposerSlot"></div>
       </div>
@@ -101,7 +100,7 @@
               <button class="round-ghost-btn" id="btnAttach" title="添加文件或图片附件">＋</button>
               <button class="round-ghost-btn" id="btnWebToggle" title="联网搜索开关">🌐</button>
               <div class="dropdown-wrap">
-                <button class="chip-btn" id="chipWorkspace" title="当前会话所属工作区（点击切换/新建工作区会话）"><span>📁</span><span id="wsLabel">自由对话</span><span class="chev">▾</span></button>
+                <button class="chip-btn" id="chipWorkspace" title="当前会话所属工作区（点击切换/新建工作区会话）"><span>📁</span><span id="wsLabel">Chats</span><span class="chev">▾</span></button>
                 <div class="dropdown-menu hidden" id="menuWorkspace"></div>
               </div>
               <div class="dropdown-wrap">
@@ -276,6 +275,40 @@
     </div>
   </div>
 </div>
-<script src="/static/app.js?v=20270102b"></script>
+
+<div class="onboarding-overlay hidden" id="onboardingOverlay">
+  <div class="ob-stage ob-step1" id="obStep1">
+    <div class="hero-title-row"><img src="/assets/icon.png" class="hero-star-img" alt=""><h1 class="hero-title">Welcome</h1></div>
+    <p class="ob-subtitle" id="obGreetingSub">很高兴见到你。在你开始之前，想怎么称呼你？</p>
+    <input type="text" id="obNameInput" class="ob-input" placeholder="你的名字（可留空跳过）" spellcheck="false">
+    <div class="ob-actions"><button class="primary-btn ob-next-btn" id="obStep1Next">下一步 →</button></div>
+  </div>
+
+  <div class="ob-stage ob-step2 hidden" id="obStep2">
+    <div class="hero-title-row"><img src="/assets/icon.png" class="hero-star-img" alt=""><h1 class="hero-title">配置模型接口</h1></div>
+    <p class="ob-subtitle">填写 Base URL 和 API Key，拉取可用模型后即可开始对话。</p>
+    <div class="ob-form">
+      <label>协议</label>
+      <select id="obProvider"><option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic</option></select>
+      <label>Base URL</label>
+      <input type="text" id="obBaseUrl" class="ob-input" placeholder="https://api.deepseek.com 或中转站 URL">
+      <label>API Key</label>
+      <input type="password" id="obApiKey" class="ob-input" placeholder="sk-..." spellcheck="false">
+      <label>模型</label>
+      <div style="display:flex;gap:8px;flex:1">
+        <select id="obModelSelect" class="ob-input" style="flex:1"><option value="">点击右侧“拉取模型”</option></select>
+        <button class="pill-btn" id="obFetchModelsBtn" style="height:38px">拉模型</button>
+      </div>
+      <span></span><input type="text" id="obModelManual" class="ob-input" placeholder="也可直接手动输入模型名（优先使用手动输入）">
+    </div>
+    <div class="ob-status hidden" id="obStatusBox"></div>
+    <div class="ob-actions">
+      <button class="pill-btn ob-back-btn" id="obStep2Back">← 上一步</button>
+      <button class="primary-btn ob-next-btn" id="obStep2Finish">完成并开始使用</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js?v=20270102cc"></script>
 </body>
 </html>

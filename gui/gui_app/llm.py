@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from typing import Any, Callable
 
 import httpx
@@ -424,6 +425,16 @@ class LLMClient:
         self._client = http_client or httpx.Client()
         self.last_finish_reason: str | None = None
         self.last_reasoning_chars: int = 0
+        self.on_retry = None
+
+    @staticmethod
+    def _interruptible_sleep(seconds: float, cancel_event: threading.Event | None) -> bool:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if cancel_event is not None and cancel_event.is_set():
+                return True
+            time.sleep(min(0.2, max(0.01, deadline - time.monotonic())))
+        return cancel_event is not None and cancel_event.is_set()
 
     def close(self) -> None:
         if self._external_client is None:
@@ -484,27 +495,69 @@ class LLMClient:
         has_images = any(message_has_images(m) for m in messages)
         timeout = httpx.Timeout(self.config.timeout, connect=20.0)
 
-        try:
-            self._apply_effort(payload)
-            with self._client.stream("POST", url, headers=self._headers(), json=payload, timeout=timeout) as response:
-                if response.status_code >= 400:
-                    raw_body = response.read().decode("utf-8", errors="replace")
-                    if response.status_code == 400 and self.config.effort != "default" and self._is_effort_unsupported(raw_body):
-                        payload = self._strip_effort(payload)
-                        with self._client.stream("POST", url, headers=self._headers(), json=payload, timeout=timeout) as retry_resp:
-                            if retry_resp.status_code >= 400:
-                                raw_body2 = retry_resp.read().decode("utf-8", errors="replace")
-                                raise _format_api_error(retry_resp.status_code, raw_body2, has_images)
-                            return self._consume_response(retry_resp, stream, on_text, cancel_event, on_thinking, on_tool_progress)
-                    raise _format_api_error(response.status_code, raw_body, has_images)
+        max_attempts = 5  # Up to 5 retries on transient errors
+        last_err: Exception | None = None
+        for attempt in range(max_attempts + 1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise LLMError("已取消请求")
+            try:
+                self._apply_effort(payload)
+                with self._client.stream("POST", url, headers=self._headers(), json=payload, timeout=timeout) as response:
+                    if response.status_code >= 400:
+                        raw_body = response.read().decode("utf-8", errors="replace")
+                        if response.status_code == 400 and self.config.effort != "default" and self._is_effort_unsupported(raw_body):
+                            payload = self._strip_effort(payload)
+                            with self._client.stream("POST", url, headers=self._headers(), json=payload, timeout=timeout) as retry_resp:
+                                if retry_resp.status_code >= 400:
+                                    raw_body2 = retry_resp.read().decode("utf-8", errors="replace")
+                                    raise _format_api_error(retry_resp.status_code, raw_body2, has_images)
+                                return self._consume_response(retry_resp, stream, on_text, cancel_event, on_thinking, on_tool_progress)
+                        # Retry on rate limits (429) and 5xx server errors only
+                        if response.status_code in (429, 500, 502, 503, 504) and attempt < max_attempts:
+                            last_err = _format_api_error(response.status_code, raw_body, has_images)
+                            retry_after_hdr = response.headers.get("retry-after")
+                            delay = min(20.0, float(retry_after_hdr) if (retry_after_hdr and retry_after_hdr.isdigit()) else (2 ** attempt))
+                            if self.on_retry is not None:
+                                self.on_retry(attempt + 1, max_attempts, delay, str(last_err))
+                            if self._interruptible_sleep(delay, cancel_event):
+                                raise LLMError("已取消重试")
+                            continue
+                        raise _format_api_error(response.status_code, raw_body, has_images)
 
-                return self._consume_response(response, stream, on_text, cancel_event, on_thinking, on_tool_progress)
-        except LLMError:
-            raise
-        except httpx.TimeoutException as exc:
-            raise LLMError(f"模型请求超时（>{self.config.timeout:.0f}s）。请检查接口地址或增大超时时间。") from exc
-        except httpx.HTTPError as exc:
-            raise LLMError(f"模型接口网络连接失败：{exc}") from exc
+                    return self._consume_response(response, stream, on_text, cancel_event, on_thinking, on_tool_progress)
+            except LLMError as exc:
+                # Mid-stream network disconnect (before tokens finished) is also retryable if message contains connection error marker
+                msg = str(exc)
+                if ("网络连接失败" in msg or "请求超时" in msg) and attempt < max_attempts:
+                    last_err = exc
+                    delay = 2 ** attempt
+                    if self.on_retry is not None:
+                        self.on_retry(attempt + 1, max_attempts, delay, msg[:60])
+                    if self._interruptible_sleep(delay, cancel_event):
+                        raise LLMError("已取消重试") from exc
+                    continue
+                raise
+            except httpx.TimeoutException as exc:
+                last_err = LLMError(f"模型请求超时（>{self.config.timeout:.0f}s）")
+                if attempt < max_attempts:
+                    delay = 2 ** attempt
+                    if self.on_retry is not None:
+                        self.on_retry(attempt + 1, max_attempts, delay, "请求超时")
+                    if self._interruptible_sleep(delay, cancel_event):
+                        raise LLMError("已取消重试") from exc
+                    continue
+                raise last_err from exc
+            except httpx.HTTPError as exc:
+                last_err = LLMError(f"模型接口网络连接失败：{exc}")
+                if attempt < max_attempts:
+                    delay = 2 ** attempt
+                    if self.on_retry is not None:
+                        self.on_retry(attempt + 1, max_attempts, delay, "网络连接波动")
+                    if self._interruptible_sleep(delay, cancel_event):
+                        raise LLMError("已取消重试") from exc
+                    continue
+                raise last_err from exc
+        raise last_err or LLMError("请求失败")
 
     def _system_with_context(self, context_injector: Callable[[], str] | None) -> str:
         base = self.config.system_prompt or ""

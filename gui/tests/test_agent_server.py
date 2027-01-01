@@ -464,5 +464,42 @@ class PlanGoalResumeTests(unittest.TestCase):
         self.assertTrue(any(x.get("type") == "continuation" for x in self.rt.ui_backlog))
 
 
+class RetryBackoffTests(unittest.TestCase):
+    def test_429_retries_up_to_5_times_with_raw_error_and_401_not_retried(self):
+        from gui_app.llm import LLMClient, make_user_message
+        from gui_app.config import AppConfig
+        attempts = {"n": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            attempts["n"] += 1
+            if attempts["n"] <= 5:
+                return httpx.Response(429, json={"error": {"message": "Rate limit exceeded: maximum 4 requests"}})
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_openai([{"choices": [{"delta": {"content": "重试后成功"}}]}]))
+
+        cfg = AppConfig(provider="openai", base_url="https://mock.local/v1", api_key="sk", model="m")
+        client = LLMClient(cfg, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+        # Patch sleep to zero to make test fast
+        client._interruptible_sleep = staticmethod(lambda s, ev: False)
+        retries = []
+        client.on_retry = lambda a, m, d, r: retries.append((a, m, r))
+        msgs = client.run_agent_turn([make_user_message("hi")], [], lambda n, a: "", max_steps=1)
+        self.assertEqual(msgs[-1]["content"], "重试后成功")
+        self.assertEqual(attempts["n"], 6)
+        self.assertEqual(len(retries), 5)
+        self.assertEqual(retries[-1][1], 5)
+        self.assertIn("Rate limit exceeded", retries[-1][2])
+
+        # 401 is NEVER retried
+        attempts401 = {"n": 0}
+        def handler401(request: httpx.Request) -> httpx.Response:
+            attempts401["n"] += 1
+            return httpx.Response(401, json={"error": {"message": "invalid api key"}})
+        client2 = LLMClient(cfg, http_client=httpx.Client(transport=httpx.MockTransport(handler401)))
+        with self.assertRaises(Exception):
+            client2.run_agent_turn([make_user_message("hi")], [], lambda n, a: "", max_steps=1)
+        self.assertEqual(attempts401["n"], 1)
+        client.close(); client2.close()
+
+
 if __name__ == "__main__":
     unittest.main()
