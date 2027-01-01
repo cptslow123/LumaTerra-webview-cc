@@ -456,3 +456,11 @@ a { color: var(--accent); }
 .msg-block, .assistant-body, .prose { width: 100% !important; max-width: 100% !important; }
 .bottom-dock .composer-zone { max-width: 850px !important; width: 100% !important; box-sizing: border-box; }
 .bottom-dock { padding-left: 20px !important; padding-right: 20px !important; }
+
+.prov-model-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); margin-bottom: 6px; }
+.prov-model-radio { display: inline-flex; align-items: center; flex: none; cursor: pointer; }
+.prov-model-radio input { accent-color: var(--accent); cursor: pointer; margin: 0; }
+.prov-model-name { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prov-model-cw { width: 110px; flex: none; height: 30px; border: 1px solid var(--border); background: var(--bg-card); border-radius: 7px; padding: 0 8px; font-size: 12px; outline: none; font-family: var(--font-mono); }
+.prov-model-cw:focus { border-color: var(--accent); }
+.prov-model-del { font-size: 16px; line-height: 1; }

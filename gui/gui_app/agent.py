@@ -1061,13 +1061,16 @@ class AgentRuntime:
         if single_model and single_model not in incoming_models:
             incoming_models.append(single_model)
         models = list(incoming_models)
-        if existing:
+        replace_models = bool(profile.get("replace_models"))
+        if existing and not replace_models:
             for m in existing.get("models") or ([existing["model"]] if existing.get("model") else []):
                 if m and m not in models:
                     models.append(m)
         model_configs = dict(existing.get("model_configs") or {}) if existing else {}
         if isinstance(profile.get("model_configs"), dict):
             model_configs.update(profile["model_configs"])
+        if replace_models:
+            model_configs = {k: v for k, v in model_configs.items() if k in models}
         active_model = single_model or (models[0] if models else self.config.model)
         entry = {
             "name": name,

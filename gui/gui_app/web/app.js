@@ -850,14 +850,7 @@
     }
     if (st.plan) { currentPlanCache = st.plan; renderTodoPanel(st.plan); }
 
-    $("cfgProvider").value = st.provider || "openai";
-    $("cfgBaseUrl").value = st.base_url || "";
-    $("cfgModel").value = st.model || "";
-    $("cfgEffort").value = state.effort;
-    if ($("cfgContextWindow")) $("cfgContextWindow").value = formatCw(state.contextWindow);
-    if ($("cfgCompactThreshold")) $("cfgCompactThreshold").value = Math.round(state.compactThreshold * 100);
-    if (typeof renderSettingsEffortSlider === "function") renderSettingsEffortSlider();
-    $("cfgMaskedKey").textContent = `当前 Key：${st.masked_key || "未设置"}`;
+    if ($("provNewKeyHint") && !editingProviderName) $("provNewKeyHint").textContent = `当前生效 Key：${st.masked_key || "未设置"}`;
     if ($("cfgMaskedFcKey")) $("cfgMaskedFcKey").textContent = `当前 Firecrawl Key：${st.masked_firecrawl_key || "未设置"}`;
     $("cfgMaxSteps").value = st.max_steps || 50;
     $("cfgCommandTimeout").value = st.command_timeout || 120;
@@ -1131,8 +1124,7 @@
       $("effortLabel").textContent = effortLabel(e);
       if ($("cfgEffort")) $("cfgEffort").value = e;
       if (closeMenu) closeAllMenus();
-      renderSettingsEffortSlider();
-    }
+      }
   }
 
   function mountEffortSlider(container, initialVal, subHtml, opts = {}) {
@@ -1196,14 +1188,7 @@
     return { set: (v) => { curVal = v; paint(v); } };
   }
 
-  function renderSettingsEffortSlider() {
-    const box = $("cfgEffortSlider");
-    if (!box || !box.isConnected) return;
-    const val = ($("cfgEffort") && $("cfgEffort").value) || state.effort || "default";
-    mountEffortSlider(box, val, esc(state.model || "") + " · effort", {
-      onChange: (v) => { if ($("cfgEffort")) $("cfgEffort").value = v; },
-    });
-  }
+
 
   async function toggleWebTools() {
     const next = !state.enableTools;
@@ -1312,7 +1297,7 @@
       };
       menu.querySelector("[data-compact]").onclick = (e) => { e.stopPropagation(); closeAllMenus(); compactContext(); };
       menu.querySelector("[data-open-prov]").onclick = (e) => { e.stopPropagation(); closeAllMenus(); openSettings("presets"); };
-      menu.querySelector("[data-open-cfg]").onclick = (e) => { e.stopPropagation(); closeAllMenus(); openSettings("llm"); };
+      menu.querySelector("[data-open-cfg]").onclick = (e) => { e.stopPropagation(); closeAllMenus(); openSettings("presets"); };
     }
   }
 
@@ -1385,114 +1370,128 @@
     if (res.ok) { state.running = true; updateRunningUi({ running: true }); }
   }
 
-  function openSettings(tab) { $("settingsModal").classList.remove("hidden"); switchSettingsTab(tab || "llm"); loadPresetsIntoSettings(); }
+  function openSettings(tab) { $("settingsModal").classList.remove("hidden"); switchSettingsTab(tab || "presets"); }
   function switchSettingsTab(tab) {
     document.querySelectorAll(".settings-tab").forEach(t => t.classList.toggle("active", t.dataset.stab === tab));
     document.querySelectorAll(".spane").forEach(p => p.classList.toggle("hidden", p.id !== "spane-" + tab));
-    if (tab === "presets" || tab === "llm") loadPresetsIntoSettings();
+    if (tab === "presets") loadPresetsIntoSettings();
   }
+  let editingProviderName = "";
+  let formModels = {};
+  let formActiveModel = "";
+
+  function renderFormModelsList() {
+    const box = $("provSelectedModelsBox");
+    if (!box) return;
+    const names = Object.keys(formModels);
+    if (!names.length) {
+      box.innerHTML = '<div class="muted-text" style="font-size:12px;padding:6px 2px">尚未选择模型。可点上方「拉取模型」多选，或在输入框手动输入后点「添加」。</div>';
+      return;
+    }
+    box.innerHTML = `<div class="muted-small" style="margin-bottom:6px">已选 ${names.length} 个模型（为每个模型单独填写上下文，左侧圆点勾选保存后的默认模型）：</div>` +
+      names.map((m, idx) => {
+        const activeRadio = m === formActiveModel || (!formActiveModel && idx === 0) ? "checked" : "";
+        return `<div class="prov-model-row">
+          <label class="prov-model-radio" title="设为默认模型"><input type="radio" name="provActiveModel" data-pmr="${esc(m)}" ${activeRadio}></label>
+          <span class="prov-model-name" title="${esc(m)}">${esc(m)}</span>
+          <input class="prov-model-cw" type="text" data-cw-for="${esc(m)}" value="${esc(formModels[m])}" placeholder="如 128k" title="上下文窗口，支持 K/M">
+          <button type="button" class="mini-icon-btn prov-model-del" data-del-for="${esc(m)}" title="移除此模型">×</button>
+        </div>`;
+      }).join("");
+    box.querySelectorAll("[data-cw-for]").forEach(inp => {
+      const upd = () => { formModels[inp.dataset.cwFor] = inp.value.trim(); };
+      inp.addEventListener("input", upd);
+      inp.addEventListener("change", upd);
+    });
+    box.querySelectorAll("[data-pmr]").forEach(r => r.onchange = () => { formActiveModel = r.dataset.pmr; });
+    box.querySelectorAll("[data-del-for]").forEach(b => b.onclick = () => {
+      const m = b.dataset.delFor;
+      delete formModels[m];
+      if (formActiveModel === m) formActiveModel = Object.keys(formModels)[0] || "";
+      renderFormModelsList();
+    });
+  }
+
+  function addModelsToForm(modelNames) {
+    modelNames.forEach(m => {
+      const ms = String(m).trim();
+      if (ms && !(ms in formModels)) formModels[ms] = "128k";
+    });
+    if (!formActiveModel && modelNames.length) formActiveModel = String(modelNames[0]).trim();
+    renderFormModelsList();
+  }
+
+  function resetProviderForm() {
+    editingProviderName = ""; formModels = {}; formActiveModel = "";
+    if ($("provFormTitle")) $("provFormTitle").textContent = "＋ 添加 / 编辑供应商";
+    $("provNewName").value = ""; $("provNewName").disabled = false;
+    $("provNewProto").value = "openai"; $("provNewUrl").value = ""; $("provNewKey").value = "";
+    $("provNewKey").placeholder = "sk-...（编辑已有供应商时留空保留原 Key）";
+    $("provNewModel").value = ""; $("provNewFetchBox").classList.add("hidden");
+    $("provNewCompactThreshold").value = "80"; $("provNewEffort").value = "default";
+    $("btnCancelEditProvider").classList.add("hidden");
+    renderFormModelsList();
+  }
+
+  async function editProviderIntoForm(p) {
+    editingProviderName = p.name;
+    $("provFormTitle").textContent = `编辑供应商：${p.name}`;
+    $("provNewName").value = p.name; $("provNewName").disabled = false;
+    $("provNewProto").value = p.provider || "openai";
+    $("provNewUrl").value = p.base_url || ""; $("provNewKey").value = "";
+    $("provNewKey").placeholder = `留空保持原 Key（${p.key_tail || ""}）`;
+    $("provNewCompactThreshold").value = String(Math.round((p.compact_threshold || 0.8) * 100));
+    $("provNewEffort").value = p.effort || "default";
+    formModels = {};
+    const models = (p.models && p.models.length) ? p.models : (p.model ? [p.model] : []);
+    models.forEach(m => {
+      const mc = (p.model_configs && p.model_configs[m]) || {};
+      formModels[m] = formatCw(mc.context_window || p.context_window || 128000);
+    });
+    formActiveModel = p.model || models[0] || "";
+    $("btnCancelEditProvider").classList.remove("hidden");
+    $("provNewFetchBox").classList.add("hidden");
+    renderFormModelsList();
+  }
+
   async function loadPresetsIntoSettings() {
     const res = await api("/api/presets");
     if (!res.ok) return;
     state.presets = res.presets || [];
-    const sel = $("cfgProviderPresetSel");
-    if (sel) {
-      const prev = sel.value;
-      sel.innerHTML = '<option value="">选择供应商快速载入…</option>' + state.presets.map(p => `<option value="${esc(p.name)}">${esc(p.name)} · ${esc(p.base_url)}</option>`).join("");
-      sel.value = prev;
-    }
-    const box = $("presetList"); box.innerHTML = state.presets.length ? "" : '<div class="muted-text">暂无供应商预设，在上方添加第一个供应商。</div>';
+    renderFormModelsList();
+    const box = $("presetList");
+    if (!box) return;
+    box.innerHTML = state.presets.length ? "" : '<div class="muted-text">暂无供应商，在上方添加第一个供应商。</div>';
     state.presets.forEach(p => {
       const models = (p.models && p.models.length) ? p.models : (p.model ? [p.model] : []);
       const row = document.createElement("div"); row.className = "provider-card";
       let chipsHtml = "";
       models.forEach(m => {
         const mc = (p.model_configs && p.model_configs[m]) || {};
-        const cwLabel = mc.context_window ? ` (${Math.round(mc.context_window / 1000)}k)` : "";
+        const cwLabel = formatCw(mc.context_window || p.context_window || 128000);
         const active = (m === state.model && (p.base_url || "").replace(/\/$/, "") === (state.base_url || "").replace(/\/$/, "")) ? "active" : "";
-        chipsHtml += `<span class="provider-model-chip ${active}" data-m="${esc(m)}"><span class="use-m">${esc(m)}${cwLabel}</span><span class="sub" data-cfg="1" title="设置此模型的上下文窗口与自动压缩阈值">⚙</span><span class="x" data-del-m="1" title="移除模型">×</span></span>`;
+        chipsHtml += `<span class="provider-model-chip ${active}" data-m="${esc(m)}"><span class="use-m">${esc(m)} <span class="sub">${cwLabel}</span></span></span>`;
       });
       row.innerHTML = `
         <div class="provider-card-head"><span class="provider-card-title">✦ ${esc(p.name)}</span><span class="muted-small">${esc(p.provider || "openai")} · ${esc(p.key_tail || "")}</span></div>
         <div class="provider-card-url">${esc(p.base_url)}</div>
         <div style="margin-bottom:8px">${chipsHtml}</div>
         <div class="provider-card-actions">
-          <button class="pill-btn" data-a="add-model">＋ 添加模型</button>
-          <button class="pill-btn" data-a="fetch">↻ 拉取模型</button>
-          <button class="pill-btn" data-a="edit">编辑 URL / 名称</button>
-          <button class="pill-btn" data-a="del" style="color:var(--danger)">删除供应商</button>
-        </div>
-        <div class="cfg-fetched-box hidden" style="margin-top:8px"></div>`;
+          <button class="pill-btn" data-a="edit">编辑 / 改模型上下文</button>
+          <button class="pill-btn" data-a="del" style="color:var(--danger)">删除</button>
+        </div>`;
       row.querySelectorAll(".provider-model-chip").forEach(chip => {
-        const mname = chip.dataset.m;
         chip.querySelector(".use-m").onclick = async () => {
-          const r = await api("/api/presets", "POST", { action: "apply", name: p.name, model: mname });
-          if (r.ok) { applyState(r.state); loadPresetsIntoSettings(); toast(`已切换到 ${mname}`); }
-        };
-        chip.querySelector('[data-cfg="1"]').onclick = async (e) => {
-          e.stopPropagation();
-          const mc = (p.model_configs && p.model_configs[mname]) || {};
-          const cw = await uiPrompt(`「${mname}」上下文窗口`, "输入上下文窗口大小（支持 K/M，如 128k、1m 或 128000）：", formatCw(mc.context_window || p.context_window || 128000));
-          if (!cw) return;
-          const parsedCw = parseCw(cw, null);
-          if (parsedCw === null) { toast("上下文窗口格式不正确，可填 128000、256k 或 1m", true); return; }
-          const th = await uiPrompt("自动压缩阈值（%）", "当上下文估算 token 占用达到窗口的多少百分比时自动压缩早期历史（30–95）：", String(Math.round((mc.compact_threshold || p.compact_threshold || 0.8) * 100)));
-          if (!th) return;
-          const r = await api("/api/presets", "POST", { action: "add_model", name: p.name, model: mname, context_window: parsedCw, compact_threshold: Number(th) / 100 });
-          if (r.ok) {
-            toast("已保存该模型的上下文与阈值设置");
-            if (mname === state.model) await api("/api/config", "POST", { context_window: parsedCw, compact_threshold: Number(th) / 100, save_env: true }).then(x => x.ok && applyState(x.state));
-            loadPresetsIntoSettings();
-          }
-        };
-        chip.querySelector('[data-del-m="1"]').onclick = async (e) => {
-          e.stopPropagation();
-          const ok = await uiConfirm("移除该模型", `从供应商「${p.name}」中移除模型 ${mname}？（不会删除其他配置）`);
-          if (!ok) return;
-          const r = await api("/api/presets", "POST", { action: "remove_model", name: p.name, model: mname });
-          if (r.ok) { loadPresetsIntoSettings(); toast(`已移除模型 ${mname}`); }
-          else toast(r.error || "移除失败", true);
+          const r = await api("/api/presets", "POST", { action: "apply", name: p.name, model: chip.dataset.m });
+          if (r.ok) { applyState(r.state); loadPresetsIntoSettings(); toast(`已切换到 ${chip.dataset.m}`); }
         };
       });
-      row.querySelector('[data-a="add-model"]').onclick = async () => {
-        const m = await uiPrompt(`给「${p.name}」添加模型`, "输入模型 ID（可先在上方点“拉取模型”查看可用列表）：", "");
-        if (!m) return;
-        const r = await api("/api/presets", "POST", { action: "add_model", name: p.name, model: m });
-        if (r.ok) { loadPresetsIntoSettings(); toast(`已添加模型 ${m}`); }
-      };
-      row.querySelector('[data-a="fetch"]').onclick = async () => {
-        const fbox = row.querySelector(".cfg-fetched-box");
-        fbox.classList.remove("hidden"); fbox.textContent = "正在拉取模型…";
-        const r = await api("/api/models", "POST", { preset_name: p.name });
-        if (!r.ok) { fbox.textContent = r.error || "拉取失败"; return; }
-        const existing = (p.models && p.models.length) ? p.models.slice() : (p.model ? [p.model] : []);
-        bindMultiChipBox(fbox, r.models, existing, (toolbar, selected, sync) => {
-          toolbar.innerHTML = `<button type="button" class="pill-btn btn-apply">加入选中（已选 <span class="n">${selected.size}</span> 个）</button><button type="button" class="pill-btn btn-all">全选</button><button type="button" class="pill-btn btn-clear">清空</button>`;
-          const mo = new MutationObserver(() => { toolbar.querySelector(".n").textContent = String(selected.size); });
-          mo.observe(fbox.querySelector(".mc-count"), { childList: true });
-          toolbar.querySelector(".btn-all").onclick = () => { r.models.forEach(m => selected.add(m)); sync(); toolbar.querySelector(".n").textContent = String(selected.size); };
-          toolbar.querySelector(".btn-clear").onclick = () => { selected.clear(); sync(); toolbar.querySelector(".n").textContent = "0"; };
-          toolbar.querySelector(".btn-apply").onclick = async () => {
-            if (!selected.size) { toast("请先勾选要添加的模型"); return; }
-            const rr = await api("/api/presets", "POST", { action: "add_models_batch", name: p.name, models: Array.from(selected) });
-            if (rr.ok) { loadPresetsIntoSettings(); toast(`已给「${p.name}」批量添加模型`); }
-            else toast(rr.error || "添加失败", true);
-          };
-        });
-      };
-      row.querySelector('[data-a="edit"]').onclick = async () => {
-        const newName = await uiPrompt("供应商名称", "修改供应商显示名称：", p.name);
-        if (!newName) return;
-        const newUrl = await uiPrompt("Base URL", "修改接口地址：", p.base_url);
-        if (!newUrl) return;
-        const r = await api("/api/presets", "POST", { action: "rename", name: p.name, new_name: newName, base_url: newUrl });
-        if (r.ok) { loadPresetsIntoSettings(); toast("已更新供应商信息"); }
-        else toast(r.error || "更新失败", true);
-      };
+      row.querySelector('[data-a="edit"]').onclick = () => { editProviderIntoForm(p); $("provNewName").focus(); };
       row.querySelector('[data-a="del"]').onclick = async () => {
-        const ok = await uiConfirm("删除供应商", `确定删除供应商「${p.name}」及其下全部模型预设吗？`);
+        const ok = await uiConfirm("删除供应商", `确定删除供应商「${p.name}」吗？`);
         if (!ok) return;
         await api("/api/presets", "POST", { action: "delete", name: p.name });
+        if (editingProviderName === p.name) resetProviderForm();
         loadPresetsIntoSettings();
       };
       box.appendChild(row);
@@ -1610,7 +1609,7 @@
       log.scrollTop = log.scrollHeight;
     });
 
-    $("btnOpenSettings").onclick = () => openSettings("llm");
+    $("btnOpenSettings").onclick = () => openSettings("presets");
     $("btnCloseSettings").onclick = () => $("settingsModal").classList.add("hidden");
     $("settingsModal").onclick = (e) => { if (e.target === $("settingsModal")) $("settingsModal").classList.add("hidden"); };
     document.querySelectorAll(".settings-tab").forEach(t => t.onclick = () => switchSettingsTab(t.dataset.stab));
@@ -1619,109 +1618,105 @@
       document.documentElement.setAttribute("data-theme", state.theme);
       await api("/api/config", "POST", { theme: state.theme, save_env: true });
     };
-    $("btnToggleKeyVisibility").onclick = () => { const i = $("cfgApiKey"); i.type = i.type === "password" ? "text" : "password"; };
-    $("btnTestConnection").onclick = async () => {
-      const box = $("testResultBox"); box.className = "test-result"; box.textContent = "测试连接中…";
-      const r = await api("/api/test_connection", "POST", { provider: $("cfgProvider").value, base_url: $("cfgBaseUrl").value, api_key: $("cfgApiKey").value, model: $("cfgModel").value, effort: $("cfgEffort").value });
+    $("btnSavePermConfig").onclick = async () => {
+      const fc = $("cfgFirecrawlKey").value.trim();
+      const r = await api("/api/config", "POST", { permission_mode: $("cfgPermissionMode").value, max_steps: Number($("cfgMaxSteps").value || 50), command_timeout: Number($("cfgCommandTimeout").value || 120), pwsh_path: $("cfgPwshPath").value, firecrawl_api_key: fc, save_env: true });
+      if (r.ok) { applyState(r.state); $("cfgFirecrawlKey").value = ""; toast("已保存权限与执行配置"); }
+    };
+
+    $("provNewAddManualBtn").onclick = () => {
+      const raw = $("provNewModel").value.trim();
+      if (!raw) return;
+      const list = raw.split(/[,，\s]+/).map(x => x.trim()).filter(Boolean);
+      addModelsToForm(list);
+      $("provNewModel").value = "";
+    };
+    $("provNewModel").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); $("provNewAddManualBtn").click(); }
+    });
+    $("btnCancelEditProvider").onclick = () => resetProviderForm();
+
+    $("provNewFetchBtn").onclick = async () => {
+      const url = $("provNewUrl").value.trim();
+      if (!url) { toast("请先填写 Base URL", true); return; }
+      const box = $("provNewFetchBox"); box.classList.remove("hidden"); box.textContent = "正在拉取模型…";
+      const fetchBody = (editingProviderName && !$("provNewKey").value.trim())
+        ? { preset_name: editingProviderName }
+        : { base_url: url, api_key: $("provNewKey").value.trim(), provider: $("provNewProto").value };
+      const r = await api("/api/models", "POST", fetchBody);
+      if (!r.ok) { box.textContent = r.error || "拉取失败"; return; }
+      box.innerHTML = `<div class="muted-small" style="padding:2px 4px 6px">可多选拉取到的模型（点击标签勾选，已选 <b class="pf-count">0</b> 个），勾选后点下方按钮加入下方模型列表：</div>` +
+        `<div class="mc-chips">` + r.models.map(m => `<span class="cfg-fetched-item ${m in formModels ? "selected" : ""}" data-pf="${esc(m)}">${esc(m)}</span>`).join("") + `</div>` +
+        `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><button type="button" class="pill-btn pf-apply">加入勾选的模型</button><button type="button" class="pill-btn pf-all">全选</button><button type="button" class="pill-btn pf-none">全不选</button></div>`;
+      const chosen = new Set(Object.keys(formModels));
+      const countEl = box.querySelector(".pf-count");
+      const sync = () => {
+        box.querySelectorAll("[data-pf]").forEach(el => el.classList.toggle("selected", chosen.has(el.dataset.pf)));
+        countEl.textContent = String(chosen.size);
+      };
+      sync();
+      box.querySelectorAll("[data-pf]").forEach(el => el.onclick = () => {
+        const m = el.dataset.pf;
+        if (chosen.has(m)) chosen.delete(m); else chosen.add(m);
+        sync();
+      });
+      box.querySelector(".pf-all").onclick = () => { r.models.forEach(m => chosen.add(m)); sync(); };
+      box.querySelector(".pf-none").onclick = () => { chosen.clear(); sync(); };
+      box.querySelector(".pf-apply").onclick = () => {
+        if (!chosen.size) { toast("请先勾选模型"); return; }
+        addModelsToForm(Array.from(chosen));
+        box.classList.add("hidden");
+        toast(`已把 ${chosen.size} 个模型加入下方列表，可分别为它们填上下文`);
+      };
+    };
+
+    $("btnTestProvider").onclick = async () => {
+      const box = $("testResultBox"); box.classList.remove("hidden"); box.className = "test-result"; box.textContent = "测试连接中…";
+      const models = Object.keys(formModels);
+      const testModel = formActiveModel || models[0] || "deepseek-chat";
+      const url = $("provNewUrl").value.trim(), key = $("provNewKey").value.trim();
+      if (!key && editingProviderName) {
+        const pr = await api("/api/models", "POST", { preset_name: editingProviderName });
+        if (!pr.ok) { box.classList.add("fail"); box.textContent = "无法读取已保存 Key：" + (pr.error || ""); return; }
+        // Call test_connection with no key override after applying preset in-memory? Use base_url + stored key via models endpoint is enough connectivity check
+        box.classList.add("ok"); box.textContent = `已保存 Key 验证成功，拉取到 ${pr.models.length} 个模型`;
+        return;
+      }
+      const r = await api("/api/test_connection", "POST", { provider: $("provNewProto").value, base_url: url, api_key: key, model: testModel, effort: $("provNewEffort").value });
       box.classList.add(r.ok ? "ok" : "fail"); box.textContent = r.message;
     };
-    $("btnSaveLlmConfig").onclick = async () => {
-      const cw = parseCw($("cfgContextWindow").value, 128000);
-      if (cw === null) { toast("上下文窗口格式不正确，可填 128000、256k 或 1m", true); return; }
-      const th = Math.max(30, Math.min(95, Number($("cfgCompactThreshold").value || 80))) / 100;
-      const r = await api("/api/config", "POST", { provider: $("cfgProvider").value, base_url: $("cfgBaseUrl").value, api_key: $("cfgApiKey").value, firecrawl_api_key: $("cfgFirecrawlKey").value, model: $("cfgModel").value, effort: $("cfgEffort").value, context_window: cw, compact_threshold: th, save_env: true });
-      if (r.ok) { applyState(r.state); $("cfgApiKey").value = ""; $("cfgFirecrawlKey").value = ""; toast("已保存模型配置"); }
-    };
-    $("btnSavePermConfig").onclick = async () => {
-      const r = await api("/api/config", "POST", { permission_mode: $("cfgPermissionMode").value, max_steps: Number($("cfgMaxSteps").value || 50), command_timeout: Number($("cfgCommandTimeout").value || 120), pwsh_path: $("cfgPwshPath").value, save_env: true });
-      if (r.ok) { applyState(r.state); toast("已保存权限与执行配置"); }
-    };
-    $("provNewFetchBtn").onclick = async () => {
-      const box = $("provNewFetchBox"); box.classList.remove("hidden"); box.textContent = "正在拉取模型…";
-      const r = await api("/api/models", "POST", { base_url: $("provNewUrl").value.trim(), api_key: $("provNewKey").value.trim(), provider: $("provNewProto").value });
-      if (!r.ok) { box.textContent = r.error || "拉取失败"; return; }
-      const curModels = $("provNewModel").value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
-      bindMultiChipBox(box, r.models, curModels, (toolbar, selected, sync) => {
-        const applyBtn = document.createElement("button");
-        applyBtn.type = "button"; applyBtn.className = "pill-btn";
-        applyBtn.textContent = "填入选中的模型到上方输入框";
-        applyBtn.onclick = () => {
-          $("provNewModel").value = Array.from(selected).join(", ");
-          toast(`已填入 ${selected.size} 个模型，点击“保存供应商”一次性全部加入`);
-        };
-        toolbar.appendChild(applyBtn);
-      });
-    };
+
     $("btnCreateProvider").onclick = async () => {
       const name = $("provNewName").value.trim(), url = $("provNewUrl").value.trim();
-      const modelList = $("provNewModel").value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
-      const model = modelList[0] || "";
-      if (!name || !url || !model) { toast("请填写供应商名称、Base URL 和模型", true); return; }
-      const r = await api("/api/presets", "POST", { action: "save", name, provider: $("provNewProto").value, base_url: url, api_key: $("provNewKey").value.trim() || null, model, models: modelList });
-      if (r.ok) {
-        $("provNewName").value = ""; $("provNewUrl").value = ""; $("provNewKey").value = ""; $("provNewModel").value = ""; $("provNewFetchBox").classList.add("hidden");
-        loadPresetsIntoSettings(); toast(`已保存供应商「${name}」`);
-      } else toast(r.error || "保存失败", true);
-    };
-    $("btnLoadProviderPreset").onclick = () => {
-      const pname = $("cfgProviderPresetSel").value;
-      if (!pname) { toast("请先在下拉框选择一个供应商"); return; }
-      const p = state.presets.find(x => x.name === pname);
-      if (!p) return;
-      $("cfgProvider").value = p.provider || "openai";
-      $("cfgBaseUrl").value = p.base_url || "";
-      $("cfgModel").value = (p.models && p.models[0]) || p.model || "";
-      $("cfgApiKey").value = ""; $("cfgApiKey").placeholder = `留空使用已存 Key（${p.key_tail || ""}）`;
-      const mc = (p.model_configs && p.model_configs[$("cfgModel").value]) || {};
-      $("cfgContextWindow").value = formatCw(mc.context_window || p.context_window || 128000);
-      $("cfgCompactThreshold").value = Math.round((mc.compact_threshold || p.compact_threshold || 0.8) * 100);
-      toast(`已载入「${pname}」参数，点击“保存并应用”生效（或点“拉取模型”选择模型）`);
-    };
-    $("btnCfgFetchModels").onclick = async () => {
-      const box = $("cfgFetchedModelsBox"); box.classList.remove("hidden"); box.textContent = "正在拉取模型…";
-      const selPreset = $("cfgProviderPresetSel").value;
-      const body = selPreset ? { preset_name: selPreset } : { base_url: $("cfgBaseUrl").value.trim(), api_key: $("cfgApiKey").value.trim(), provider: $("cfgProvider").value };
-      const r = await api("/api/models", "POST", body);
-      if (!r.ok) { box.textContent = r.error || "拉取失败"; return; }
-      bindMultiChipBox(box, r.models, [$("cfgModel").value.trim()], (toolbar, selected, sync) => {
-        toolbar.innerHTML = `<button type="button" class="pill-btn b-add">批量加入供应商</button><button type="button" class="pill-btn b-set">设为当前模型（取首个选中）</button><button type="button" class="pill-btn b-all">全选</button>`;
-        toolbar.querySelector(".b-all").onclick = () => { r.models.forEach(m => selected.add(m)); sync(); };
-        toolbar.querySelector(".b-set").onclick = () => {
-          const first = Array.from(selected)[0];
-          if (!first) { toast("请先勾选至少一个模型"); return; }
-          $("cfgModel").value = first;
-          toast(`当前模型已设为 ${first}（点“保存并应用”生效）`);
-        };
-        toolbar.querySelector(".b-add").onclick = async () => {
-          if (!selected.size) { toast("请先勾选要添加的模型"); return; }
-          const url = $("cfgBaseUrl").value.trim();
-          const pname = selPreset || $("cfgProviderPresetSel").value || await uiPrompt("加入供应商", "把这些模型加入哪个供应商？输入名称（同名自动合并）：", (url.replace(/^https?:\/\//, "").split("/")[0] || "供应商"));
-          if (!pname) return;
-          const mArr = Array.from(selected);
-          const first = $("cfgModel").value.trim() || mArr[0];
-          let rr = await api("/api/presets", "POST", { action: "save", name: pname, provider: $("cfgProvider").value, base_url: url, api_key: $("cfgApiKey").value.trim() || null, model: first, models: mArr });
-          if (rr.ok) {
-            loadPresetsIntoSettings();
-            $("cfgModel").value = first;
-            toast(`已把 ${mArr.length} 个模型加入供应商「${pname}」，当前模型设为 ${first}`);
-          } else toast(rr.error || "加入失败", true);
-        };
-      });
-    };
-    $("btnCfgAddModel").onclick = async () => {
-      const models = $("cfgModel").value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
-      const model = models[0] || "", url = $("cfgBaseUrl").value.trim();
-      if (!model || !url) { toast("请先填写 Base URL 和模型名称（可用逗号分隔多个模型批量添加）", true); return; }
-      const pname = $("cfgProviderPresetSel").value || await uiPrompt("保存到供应商", "为这组 URL + 模型命名一个供应商名称（同名会合并追加模型）：", (url.replace(/^https?:\/\//, "").split("/")[0] || "供应商"));
-      if (!pname) return;
-      const cw = parseCw($("cfgContextWindow").value, 128000), th = Number($("cfgCompactThreshold").value || 80) / 100;
-      if (cw === null) { toast("上下文窗口格式不正确，可填 128000、256k 或 1m", true); return; }
-      let r = await api("/api/presets", "POST", { action: "save", name: pname, provider: $("cfgProvider").value, base_url: url, api_key: $("cfgApiKey").value.trim() || null, model, models, context_window: cw, compact_threshold: th });
-      if (r.ok) {
-        await api("/api/presets", "POST", { action: "add_model", name: pname, model, context_window: cw, compact_threshold: th });
-        loadPresetsIntoSettings();
-        toast(`已把 ${models.length} 个模型加入供应商「${pname}」`);
+      const names = Object.keys(formModels);
+      if (!name || !url) { toast("请填写供应商名称和 Base URL", true); return; }
+      if (!names.length) { toast("请至少添加并选择一个模型", true); return; }
+      document.querySelectorAll("#provSelectedModelsBox [data-cw-for]").forEach(inp => { formModels[inp.dataset.cwFor] = inp.value.trim(); });
+      const modelConfigs = {};
+      for (const m of names) {
+        const parsed = parseCw(formModels[m] || "128k", null);
+        if (parsed === null) { toast(`模型 ${m} 的上下文窗口「${formModels[m]}」格式不正确（可填 128k、1m 或 128000）`, true); return; }
+        modelConfigs[m] = { context_window: parsed };
+        formModels[m] = formatCw(parsed);
       }
+      const activeM = formActiveModel && modelConfigs[formActiveModel] ? formActiveModel : names[0];
+      const th = Math.max(30, Math.min(95, Number($("provNewCompactThreshold").value || 80))) / 100;
+      const cwFirst = modelConfigs[activeM].context_window;
+      const payload = {
+        action: "save", name, provider: $("provNewProto").value, base_url: url,
+        api_key: $("provNewKey").value.trim() || null,
+        model: activeM, models: names, model_configs: modelConfigs,
+        replace_models: true, context_window: cwFirst, compact_threshold: th,
+        effort: $("provNewEffort").value || "default",
+      };
+      const r = await api("/api/presets", "POST", payload);
+      if (r.ok) {
+        const ap = await api("/api/presets", "POST", { action: "apply", name, model: activeM });
+        if (ap.ok) applyState(ap.state);
+        loadPresetsIntoSettings();
+        resetProviderForm();
+        toast(`已保存供应商「${name}」（${names.length} 个模型）并切换为当前模型 ${activeM}`);
+      } else toast(r.error || "保存失败", true);
     };
 
     $("messagesContainer").addEventListener("click", (e) => {
