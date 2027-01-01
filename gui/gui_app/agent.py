@@ -24,8 +24,9 @@ def _now_iso() -> str:
 
 
 class SessionRecord:
-    def __init__(self, session_id: str, workspace_root: Path, title: str = "New chat", model: str = "", provider: str = "") -> None:
+    def __init__(self, session_id: str, workspace_root: Path, title: str = "New chat", model: str = "", provider: str = "", kind: str = "workspace") -> None:
         self.session_id = session_id
+        self.kind = kind
         self.workspace_root = str(workspace_root)
         self.title = title
         self.created_at = _now_iso()
@@ -34,9 +35,10 @@ class SessionRecord:
         self.provider = provider
 
     def to_meta(self) -> dict[str, Any]:
-        return {
+        d = {
             "type": "meta",
             "session_id": self.session_id,
+            "kind": self.kind,
             "workspace_root": self.workspace_root,
             "title": self.title,
             "created_at": self.created_at,
@@ -44,6 +46,9 @@ class SessionRecord:
             "model": self.model,
             "provider": self.provider,
         }
+        if getattr(self, "project_label", None):
+            d["project_label"] = self.project_label
+        return d
 
 
 class SessionStore:
@@ -61,8 +66,10 @@ class SessionStore:
         safe = "".join(c for c in session_id if c.isalnum() or c in ("_", "-"))
         return self.sessions_dir / f"{safe}.ui.jsonl"
 
-    def create(self, workspace_root: Path, model: str, provider: str) -> SessionRecord:
-        rec = SessionRecord(make_session_id(), workspace_root, "New chat", model, provider)
+    def create(self, workspace_root: Path, model: str, provider: str, kind: str = "workspace", project_label: str | None = None) -> SessionRecord:
+        rec = SessionRecord(make_session_id(), workspace_root, "New chat", model, provider, kind=kind)
+        if project_label:
+            rec.project_label = project_label
         self._path(rec.session_id).write_text(json.dumps(rec.to_meta(), ensure_ascii=False) + "\n", encoding="utf-8")
         self._ui_path(rec.session_id).touch()
         return rec
@@ -211,6 +218,8 @@ class AgentRuntime:
         self.answers_since_title: int = 0
         self._title_pending: int = 0
         self.recent_workspaces: list[str] = [str(config.workspace_root)]
+        self.projects_file = config.data_dir / "projects.json"
+        self.known_projects: list[str] = self._load_known_projects(str(config.workspace_root))
         self.ui_backlog: list[dict[str, Any]] = []
         self.terminal_history: list[dict[str, Any]] = []
 
@@ -269,6 +278,37 @@ class AgentRuntime:
         self.ui_backlog.append(item)
         self.store.append_ui_item(self.session.session_id, item)
 
+    def _load_known_projects(self, default_ws: str) -> list[str]:
+        out = [default_ws]
+        if self.projects_file.is_file():
+            try:
+                arr = json.loads(self.projects_file.read_text(encoding="utf-8"))
+                if isinstance(arr, list):
+                    for p in arr:
+                        if str(p) not in out and Path(str(p)).is_dir():
+                            out.append(str(p))
+            except (ValueError, OSError):
+                pass
+        return out
+
+    def _save_known_projects(self) -> None:
+        try:
+            self.projects_file.parent.mkdir(parents=True, exist_ok=True)
+            self.projects_file.write_text(json.dumps(self.known_projects, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def add_project(self, path: str) -> dict[str, Any]:
+        p = Path(path).expanduser().resolve()
+        p.mkdir(parents=True, exist_ok=True)
+        sp = str(p)
+        if sp not in self.known_projects:
+            self.known_projects.insert(0, sp)
+            self._save_known_projects()
+        if sp not in self.recent_workspaces:
+            self.recent_workspaces.insert(0, sp)
+        return self.state()
+
     def state(self) -> dict[str, Any]:
         with self.lock:
             return {
@@ -288,6 +328,7 @@ class AgentRuntime:
                 "has_firecrawl_key": bool(self.config.firecrawl_api_key),
                 "masked_firecrawl_key": ("****" + self.config.firecrawl_api_key[-4:]) if self.config.firecrawl_api_key else "未设置",
                 "session_id": self.session.session_id,
+                "session_kind": getattr(self.session, "kind", "workspace"),
                 "session_title": self.session.title,
                 "session_count": len(self.messages),
                 "context_stats": self.context_stats(),
@@ -299,6 +340,7 @@ class AgentRuntime:
                 "sessions": self.store.list_all(),
                 "modified_files": self.tools.backups.summary_list(),
                 "recent_workspaces": self.recent_workspaces,
+                "known_projects": self.known_projects,
             }
 
     def update_config(self, updates: dict[str, Any], save_env: bool = True) -> dict[str, Any]:
@@ -451,21 +493,36 @@ class AgentRuntime:
         self.emit("plan_updated", snap)
         return snap
 
-    def new_session(self, workspace_root: str | None = None) -> dict[str, Any]:
+    def new_session(self, workspace_root: str | None = None, kind: str = "workspace", project_label: str | None = None) -> dict[str, Any]:
         with self.lock:
             if self.running or self.compacting:
                 raise RuntimeError("Agent 正在运行，请先点击停止再新建会话")
-            ws = Path(workspace_root).expanduser().resolve() if workspace_root else self.config.workspace_root
-            if not ws.is_dir():
-                raise ValueError(f"工作区目录不存在：{ws}")
-            self.config.workspace_root = ws
-            if str(ws) not in self.recent_workspaces:
+            kind = "chat" if kind == "chat" else "workspace"
+            if kind == "chat":
+                # Global free chat: belongs to no workspace, full global permission (unrestricted)
+                ws = Path.home().resolve()
+                self.approvals.set_permission_mode("unrestricted")
+                self.config.permission_mode = "unrestricted"
+            else:
+                ws = Path(workspace_root).expanduser().resolve() if workspace_root else self.config.workspace_root
+                if not ws.is_dir():
+                    raise ValueError(f"工作区目录不存在：{ws}")
+                self.config.workspace_root = ws
+                # Workspace session uses configured permission mode (default workspace)
+                self.approvals.set_permission_mode("workspace")
+                self.config.permission_mode = "workspace"
+            if kind == "workspace" and str(ws) not in self.known_projects:
+                self.known_projects.insert(0, str(ws))
+                self._save_known_projects()
+            if str(ws) not in self.recent_workspaces and kind == "workspace":
                 self.recent_workspaces.insert(0, str(ws))
             self.messages = []
             self.ui_backlog = []
             self.approvals.reset_session_grants()
             self.approvals.permission_mode = self.config.permission_mode
-            rec = self.store.create(ws, self.config.model, self.config.provider)
+            rec = self.store.create(ws, self.config.model, self.config.provider, kind=kind)
+            if project_label:
+                rec.project_label = project_label
             self.session = rec
             self.title_manual = False
             self.answers_since_title = 0
@@ -481,7 +538,15 @@ class AgentRuntime:
             ws = Path(meta.get("workspace_root") or self.config.workspace_root)
             if ws.is_dir():
                 self.config.workspace_root = ws
-            self.session = SessionRecord(session_id=session_id, workspace_root=ws, title=meta.get("title", "会话"))
+            kind = meta.get("kind", "workspace")
+            self.session = SessionRecord(session_id=session_id, workspace_root=ws, title=meta.get("title", "会话"), kind=kind)
+            self.session.project_label = meta.get("project_label")
+            if kind == "chat":
+                self.approvals.set_permission_mode("unrestricted")
+                self.config.permission_mode = "unrestricted"
+            else:
+                self.approvals.set_permission_mode("workspace")
+                self.config.permission_mode = "workspace"
             self.session.created_at = meta.get("created_at", self.session.created_at)
             self.session.updated_at = meta.get("updated_at", self.session.updated_at)
             self.messages = messages

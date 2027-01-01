@@ -167,8 +167,11 @@ class LocalServer:
                         save_env = bool(updates.pop("save_env", True))
                         state = runtime.update_config(updates, save_env=save_env)
                         self._json(200, {"ok": True, "state": state})
+                    elif path == "/api/project/add":
+                        state = runtime.add_project(str(body.get("path") or ""))
+                        self._json(200, {"ok": True, "state": state})
                     elif path == "/api/session/new":
-                        state = runtime.new_session(body.get("workspace_root"))
+                        state = runtime.new_session(body.get("workspace_root"), kind=str(body.get("kind") or "workspace"), project_label=body.get("project_label"))
                         self._json(200, {"ok": True, "state": state})
                     elif path == "/api/session/load":
                         sid = str(body.get("session_id") or "")
